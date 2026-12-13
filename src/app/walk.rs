@@ -10,7 +10,7 @@ use super::Report;
 use super::config::Config;
 use super::error::Error;
 use super::match_rule::{self, Kind, MatchRule};
-use super::protect::{Allow, Guard};
+use super::protect::{self, Allow};
 use super::purge;
 
 /// A matched file or folder, collected before any delete happens.
@@ -28,10 +28,15 @@ pub fn purge(config: &Config) -> Result<Report, Error> {
     let mut candidates = collect_candidates(config, &gitignore)?;
     prune_children(&mut candidates);
 
-    let mut guard = Guard::default();
+    let checks: Vec<_> = candidates
+        .iter()
+        .map(|candidate| (candidate.path.as_path(), candidate.is_dir))
+        .collect();
+    let decisions = protect::check(&checks, config.lockfiles);
+
     let mut report = Report::default();
-    for candidate in candidates {
-        let allow = match guard.check(&candidate.path, candidate.is_dir) {
+    for (candidate, decision) in candidates.into_iter().zip(decisions) {
+        let allow = match decision {
             Ok(allow) => allow,
             Err(keep) => {
                 eprintln!("Skipped {:?}: {}", candidate.path, keep.reason());

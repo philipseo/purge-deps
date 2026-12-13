@@ -21,7 +21,7 @@ npx purge-deps [options]
 
 With no flags, it walks the current directory using the `js` and `frontend` presets. Preset names only match folders, so a `build` script file is left alone. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
 
-Inside a git repository, matched paths that git tracks are kept: a `dist` folder with a committed file is skipped with a message. Folders that hold their own `.git` (such as a worktree) are kept too. If the start path is in a repository but `git ls-files` cannot run, matched paths there are kept. Lockfiles chosen with `--lockfiles` are deleted even when tracked; `--dry-run` marks them `(tracked by git)`.
+Matched paths that a git repository above them tracks are kept and reported: a `dist` folder with a committed file is skipped. Folders that hold a `.git` at any depth (a worktree, a clone inside `node_modules`) are kept too. If git cannot list a repository's tracked files, matched paths in it are kept. Only `--lockfiles` deletes tracked lockfiles; `--dry-run` marks them `(tracked by git)`.
 
 ## Options
 

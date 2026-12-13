@@ -23,6 +23,8 @@ pub struct Config {
     ///
     /// Example: preset `node_modules` is [`Kind::Dir`]; `--lockfiles` adds files.
     pub kinds: HashMap<String, Kind>,
+    /// Set by `--lockfiles`: lockfiles are deleted even when git tracks them.
+    pub lockfiles: bool,
 }
 
 impl Config {
@@ -52,6 +54,7 @@ impl Config {
             presets: Vec::new(),
             extra_rules: Vec::new(),
             kinds: HashMap::new(),
+            lockfiles: false,
         };
         config.apply_presets(DEFAULT_PRESETS);
         config
@@ -75,6 +78,7 @@ impl Config {
     ///
     /// Example: `--lockfiles` deletes `pnpm-lock.yaml` but not a folder named `yarn.lock`.
     pub fn include_lockfiles(&mut self) {
+        self.lockfiles = true;
         for name in LOCKFILES {
             if !self.targets.iter().any(|existing| existing == name) {
                 self.targets.push(name.to_string());

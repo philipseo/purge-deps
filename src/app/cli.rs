@@ -166,6 +166,7 @@ impl From<Args> for Config {
             presets: Vec::new(),
             extra_rules: Vec::new(),
             kinds: HashMap::new(),
+            lockfiles: false,
         };
 
         if let Some(targets) = args.targets {

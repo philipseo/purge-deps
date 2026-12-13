@@ -258,3 +258,35 @@ fn without_git_matched_paths_in_a_repository_are_kept() {
     assert!(output.status.success());
     assert!(root.join("node_modules").exists());
 }
+
+#[test]
+fn inherited_git_dir_does_not_change_what_is_tracked() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("repo");
+    let other = dir.path().join("other");
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&root, &["init", "-q"]);
+    git(&other, &["init", "-q"]);
+    fs::write(root.join("dist").join("index.js"), "x").unwrap();
+    git(&root, &["add", "-A"]);
+
+    let output = bin()
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_INDEX_FILE", other.join(".git").join("index"))
+        .args(["-p", root.to_str().unwrap(), "-g", "false", "-t", "dist"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(root.join("dist").join("index.js").exists());
+}

@@ -2,4 +2,4 @@
 "purge-deps": major
 ---
 
-Keep files tracked by git. Inside a git repository, a matched folder that contains a committed file (for example a `dist` folder you commit) and a matched file that is committed are skipped with a message instead of being deleted. Folders that hold their own `.git`, such as a worktree, are kept as well. Lockfiles chosen with `--lockfiles` are still deleted.
+Keep files tracked by git. A matched folder that contains a file in a git index (for example a `dist` folder you commit) and a matched file in the index are skipped with a message instead of being deleted. Folders that hold a `.git` at any depth, such as a worktree, are kept as well. Tracked lockfiles are deleted only with `--lockfiles`.
