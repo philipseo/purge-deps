@@ -7,6 +7,7 @@ pub mod config;
 pub mod error;
 pub mod match_rule;
 pub mod presets;
+mod protect;
 mod purge;
 mod walk;
 
@@ -19,6 +20,8 @@ pub use error::Error;
 #[derive(Debug, Default, Clone)]
 pub struct Report {
     pub deleted: Vec<std::path::PathBuf>,
+    /// Matched paths kept because git tracks them or they hold a `.git`.
+    pub skipped: Vec<std::path::PathBuf>,
 }
 
 /// Print the resolved config, then collect and delete matching files.

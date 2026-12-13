@@ -10,6 +10,7 @@ use super::Report;
 use super::config::Config;
 use super::error::Error;
 use super::match_rule::{self, Kind, MatchRule};
+use super::protect::{Allow, Guard};
 use super::purge;
 
 /// A matched file or folder, collected before any delete happens.
@@ -27,13 +28,27 @@ pub fn purge(config: &Config) -> Result<Report, Error> {
     let mut candidates = collect_candidates(config, &gitignore)?;
     prune_children(&mut candidates);
 
+    let mut guard = Guard::default();
     let mut report = Report::default();
     for candidate in candidates {
+        let allow = match guard.check(&candidate.path, candidate.is_dir) {
+            Ok(allow) => allow,
+            Err(keep) => {
+                eprintln!("Skipped {:?}: {}", candidate.path, keep.reason());
+                report.skipped.push(candidate.path);
+                continue;
+            }
+        };
         if config.dry_run {
-            if candidate.is_dir {
-                println!("Would delete folder: {:?}", candidate.path);
+            let tracked = if allow == Allow::TrackedLockfile {
+                " (tracked by git)"
             } else {
-                println!("Would delete file: {:?}", candidate.path);
+                ""
+            };
+            if candidate.is_dir {
+                println!("Would delete folder: {:?}{tracked}", candidate.path);
+            } else {
+                println!("Would delete file: {:?}{tracked}", candidate.path);
             }
         } else if candidate.is_dir {
             purge::delete_dir(&candidate.path)?;
