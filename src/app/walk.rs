@@ -89,44 +89,52 @@ const DELETE_THREADS: usize = 4;
 
 /// Delete candidates on a few threads. Results keep the input order.
 ///
+/// Failures are tried once more one at a time, because parallel deletes of
+/// deep trees can run out of open files where a single delete does not.
+///
 /// Example: eight `node_modules` folders are removed by four threads.
 fn delete_all(candidates: &[Candidate]) -> Vec<std::io::Result<()>> {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, |count| count.get())
-        .min(DELETE_THREADS)
-        .min(candidates.len());
     let next = AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<std::io::Result<()>>>> =
-        candidates.iter().map(|_| Mutex::new(None)).collect();
+    let mut results: Vec<Option<std::io::Result<()>>> = candidates.iter().map(|_| None).collect();
 
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(candidate) = candidates.get(index) else {
-                        break;
-                    };
-                    let deleted = if candidate.is_dir {
-                        purge::delete_dir(&candidate.path)
-                    } else {
-                        purge::delete_file(&candidate.path)
-                    };
-                    *results[index].lock().expect("delete result") = Some(deleted);
-                }
-            });
+        let workers: Vec<_> = (0..DELETE_THREADS.min(candidates.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(candidate) = candidates.get(index) else {
+                            break done;
+                        };
+                        done.push((index, delete(candidate)));
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            for (index, deleted) in worker.join().expect("delete worker") {
+                results[index] = Some(deleted);
+            }
         }
     });
 
     results
         .into_iter()
-        .map(|result| {
-            result
-                .into_inner()
-                .expect("delete result")
-                .expect("deleted")
+        .zip(candidates)
+        .map(|(result, candidate)| match result.expect("deleted") {
+            Ok(()) => Ok(()),
+            Err(_) => delete(candidate),
         })
         .collect()
+}
+
+fn delete(candidate: &Candidate) -> std::io::Result<()> {
+    if candidate.is_dir {
+        purge::delete_dir(&candidate.path)
+    } else {
+        purge::delete_file(&candidate.path)
+    }
 }
 
 /// Load `{config.path}/.gitignore` as glob rules. Missing files print a notice.
