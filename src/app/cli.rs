@@ -29,7 +29,7 @@ const BARE_FLAGS: &[&str] = &[
     about = "Delete JavaScript dependency leftovers and frontend build caches",
     long_about = None,
     override_usage = "purge-deps [OPTIONS]",
-    after_help = "Presets: js (node_modules), frontend (Next/Nuxt/Vite caches, .turbo, JS-package dist/build), mobile (Expo/RN leftovers; opt-in).\nDefault: js,frontend. Lockfiles are kept unless --lockfiles. .git is never deleted."
+    after_help = "Presets: js (node_modules), frontend (Next/Nuxt/Vite caches, .turbo, JS-package dist/build), mobile (Expo/RN leftovers; opt-in).\nDefault: js,frontend. Lockfiles are kept unless --lockfiles. .git and files tracked by git are never deleted (except lockfiles with --lockfiles)."
 )]
 pub struct Args {
     /// Specify the path to delete files and folders
@@ -166,6 +166,7 @@ impl From<Args> for Config {
             presets: Vec::new(),
             extra_rules: Vec::new(),
             kinds: HashMap::new(),
+            lockfiles: false,
         };
 
         if let Some(targets) = args.targets {

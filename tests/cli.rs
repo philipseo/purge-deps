@@ -198,3 +198,95 @@ fn lockfiles_are_deleted_only_with_the_flag() {
     assert!(output.status.success());
     assert!(!lockfile.exists());
 }
+
+#[test]
+fn tracked_dist_is_kept_and_reported() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::write(root.join("dist").join("index.js"), "x").unwrap();
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "t",
+    ]);
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+
+    let output = bin()
+        .args(["-p", root.to_str().unwrap(), "-g", "false"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(root.join("dist").join("index.js").exists());
+    assert!(!root.join("node_modules").exists());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("tracked by git"), "{stderr}");
+}
+
+#[test]
+fn without_git_matched_paths_in_a_repository_are_kept() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+
+    let output = bin()
+        .env("PATH", "")
+        .args(["-p", root.to_str().unwrap(), "-g", "false"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(root.join("node_modules").exists());
+}
+
+#[test]
+fn inherited_git_dir_does_not_change_what_is_tracked() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("repo");
+    let other = dir.path().join("other");
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&root, &["init", "-q"]);
+    git(&other, &["init", "-q"]);
+    fs::write(root.join("dist").join("index.js"), "x").unwrap();
+    git(&root, &["add", "-A"]);
+
+    let output = bin()
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_INDEX_FILE", other.join(".git").join("index"))
+        .args(["-p", root.to_str().unwrap(), "-g", "false", "-t", "dist"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(root.join("dist").join("index.js").exists());
+}
