@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -255,7 +255,7 @@ fn tracked_in(root: &Path, entries: &[Entry]) -> Vec<(usize, Option<bool>)> {
                 let index = index.get_or_insert_with(|| IndexIds::load(root));
                 tracked = index
                     .as_mut()
-                    .map(|index| index.holds(root, &entry.relative, &entry.real));
+                    .and_then(|index| index.holds(root, &entry.relative, &entry.real));
             }
             answers.push((entry.index, tracked));
         }
@@ -271,9 +271,8 @@ fn is_ascii(path: &Path) -> bool {
 struct IndexIds {
     paths: Vec<PathBuf>,
     has_non_ascii: bool,
-    /// Distinct prefixes per (depth, ASCII entries included).
-    prefixes: HashMap<(usize, bool), Vec<PathBuf>>,
-    ids: HashMap<PathBuf, Option<FileId>>,
+    /// File IDs of entry prefixes per (depth, ASCII entries included).
+    ids: HashMap<(usize, bool), HashSet<FileId>>,
 }
 
 impl IndexIds {
@@ -289,43 +288,36 @@ impl IndexIds {
         Some(Self {
             paths,
             has_non_ascii,
-            prefixes: HashMap::new(),
             ids: HashMap::new(),
         })
     }
 
-    /// Whether some index entry, or a folder above it, is the same file as `real`.
+    /// Whether some index entry, or a folder above it, is the same file as
+    /// `real`. `None` if the candidate's own file ID cannot be read.
     ///
     /// An ASCII candidate can only differ from an ASCII entry by case, which
     /// the pathspec already covers, so only non-ASCII entries are compared.
-    fn holds(&mut self, root: &Path, relative: &Path, real: &Path) -> bool {
+    fn holds(&mut self, root: &Path, relative: &Path, real: &Path) -> Option<bool> {
         let with_ascii = !is_ascii(relative);
         if !with_ascii && !self.has_non_ascii {
-            return false;
+            return Some(false);
         }
-        let Some(target) = file_id(real) else {
-            return false;
-        };
+        let target = file_id(real)?;
         let depth = relative.components().count();
         let paths = &self.paths;
-        let prefixes = self.prefixes.entry((depth, with_ascii)).or_insert_with(|| {
-            let mut prefixes: Vec<PathBuf> = paths
+        let ids = self.ids.entry((depth, with_ascii)).or_insert_with(|| {
+            let prefixes: HashSet<PathBuf> = paths
                 .iter()
                 .filter(|path| with_ascii || !is_ascii(path))
                 .filter(|path| path.components().count() >= depth)
                 .map(|path| path.components().take(depth).collect())
                 .collect();
-            prefixes.sort();
-            prefixes.dedup();
             prefixes
+                .iter()
+                .filter_map(|prefix| file_id(&root.join(prefix)))
+                .collect()
         });
-        prefixes.iter().any(|prefix| {
-            let id = self
-                .ids
-                .entry(prefix.clone())
-                .or_insert_with(|| file_id(&root.join(prefix)));
-            id.as_ref() == Some(&target)
-        })
+        Some(ids.contains(&target))
     }
 }
 
