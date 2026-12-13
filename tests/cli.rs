@@ -341,3 +341,35 @@ fn paths_are_printed_without_quotes() {
     assert!(!stdout.contains('"'), "{stdout}");
     assert!(stdout.contains("Done: 1 would be deleted"), "{stdout}");
 }
+
+#[cfg(unix)]
+#[test]
+fn deep_trees_are_deleted_under_a_low_open_file_limit() {
+    let dir = tempdir().unwrap();
+    for name in ["a", "b", "c", "d"] {
+        let mut deep = dir.path().join(name).join("node_modules");
+        for level in 0..28 {
+            deep = deep.join(format!("l{level}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("f"), "x").unwrap();
+    }
+
+    let output = std::process::Command::new("sh")
+        .args(["-c", "ulimit -n 64 && exec \"$0\" -p \"$1\" -g false"])
+        .arg(bin_path())
+        .arg(dir.path())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.matches("Deleting folder").count(), 4, "{stdout}");
+    for name in ["a", "b", "c", "d"] {
+        assert!(
+            !dir.path().join(name).join("node_modules").exists(),
+            "{name}"
+        );
+    }
+}

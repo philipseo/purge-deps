@@ -1,19 +1,16 @@
 use std::io;
 use std::path::Path;
 
-/// Delete a single file and log the path.
+/// Delete a single file.
 ///
-/// Example: `package-lock.json` → `Deleting file: package-lock.json`.
-/// Dry-run never calls this; walk prints `Would delete file` instead.
+/// Example: `package-lock.json` is removed; walk prints `Deleting file` first.
 pub fn delete_file(path: &Path) -> io::Result<()> {
-    println!("Deleting file: {}", super::show(path));
     std::fs::remove_file(path)
 }
 
-/// Delete a directory tree and log the path.
+/// Delete a directory tree.
 ///
-/// Example: `node_modules/` → `Deleting folder: node_modules`.
+/// Example: `node_modules/` is removed with everything inside.
 pub fn delete_dir(path: &Path) -> io::Result<()> {
-    println!("Deleting folder: {}", super::show(path));
     std::fs::remove_dir_all(path)
 }
