@@ -6,6 +6,6 @@ Keep lockfiles by default. `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `
 
 Also safer matching:
 
-- Preset names only match folders, so a `build` script file or a folder named `yarn.lock` is no longer deleted.
+- Preset names only match folders, so a `build` script file is no longer deleted. `--lockfiles` only deletes files.
 - `dist` and `build` inside `android/` or `ios/` are kept even when you run `purge-deps` from inside those folders.
 - `-i` and `--replace-ignore` reject paths such as `./vendor` or `vendor/`, which used to match nothing.

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 use super::config::{Config, parse_list};
+use super::match_rule::Kind;
 use super::presets::Preset;
 
 /// Flag names accepted without `--` (`path` → `--path`).
@@ -172,15 +173,17 @@ impl From<Args> for Config {
             config.targets = parse_list(&targets);
         } else {
             config.apply_presets(&args.presets);
+            if args.lockfiles {
+                config.include_lockfiles();
+            }
             if let Some(extends) = args.extends {
                 for name in parse_list(&extends) {
                     if !config.targets.contains(&name) {
-                        config.targets.push(name);
+                        config.targets.push(name.clone());
                     }
+                    // A name given with `-e` matches files and folders, like `-t`.
+                    config.kinds.insert(name, Kind::Any);
                 }
-            }
-            if args.lockfiles {
-                config.include_lockfiles();
             }
         }
 
@@ -198,6 +201,7 @@ impl From<Args> for Config {
 mod tests {
     use super::*;
     use clap::Parser;
+    use std::ffi::OsString;
 
     #[test]
     fn normalize_dashless_and_gi() {
@@ -309,6 +313,24 @@ mod tests {
             Config::from(args)
                 .targets
                 .contains(&"pnpm-lock.yaml".to_string())
+        );
+    }
+
+    #[test]
+    fn extends_matches_any_kind_even_for_preset_names() {
+        let args = Args::try_parse_from(normalize_args([
+            "purge-deps",
+            "--lockfiles",
+            "-e",
+            "node_modules,yarn.lock",
+        ]))
+        .unwrap();
+        let kinds = Config::from(args).target_set();
+        assert_eq!(kinds.get(&OsString::from("node_modules")), Some(&Kind::Any));
+        assert_eq!(kinds.get(&OsString::from("yarn.lock")), Some(&Kind::Any));
+        assert_eq!(
+            kinds.get(&OsString::from("pnpm-lock.yaml")),
+            Some(&Kind::File)
         );
     }
 

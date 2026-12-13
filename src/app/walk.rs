@@ -73,10 +73,7 @@ fn collect_candidates(config: &Config, gitignore: &Gitignore) -> Result<Vec<Cand
     let targets = Arc::new(config.exact_name_set());
     let ignore = Arc::new(config.ignore_set());
     let path_rules = Arc::new(config.path_rules());
-    // A relative start path such as `.` hides an `android/` or `ios/` parent,
-    // so check the real path once.
-    let root_is_native = std::fs::canonicalize(&config.path)
-        .is_ok_and(|root| match_rule::is_native_project_path(&root));
+    let root_is_native = start_path_is_native(&config.path);
     let gitignore = gitignore.clone();
     let found = Arc::new(Mutex::new(Vec::new()));
     let errors = Arc::new(Mutex::new(Vec::new()));
@@ -129,6 +126,17 @@ fn collect_candidates(config: &Config, gitignore: &Gitignore) -> Result<Vec<Cand
         .expect("walk finished")
         .into_inner()
         .expect("walk candidates"))
+}
+
+/// Whether the walk starts inside `android/` or `ios/`.
+///
+/// A relative start path such as `.` hides those parents, so this checks the
+/// real path. If the path cannot be resolved, it answers `true` so that
+/// `dist` / `build` are kept rather than deleted on a guess.
+fn start_path_is_native(path: &std::path::Path) -> bool {
+    std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .map_or(true, |root| match_rule::is_native_project_path(&root))
 }
 
 /// Decide Skip / collect / continue for one directory entry.
@@ -420,6 +428,15 @@ mod tests {
         assert!(app.join("yarn.lock").is_dir());
         assert!(app.join("build").is_file());
         assert!(app.join("node_modules").is_file());
+    }
+
+    #[test]
+    fn start_path_is_native_without_resolving_the_real_path() {
+        let missing = Path::new("missing-dir").join("android").join("app");
+        assert!(start_path_is_native(&missing));
+        assert!(!start_path_is_native(
+            Path::new("missing-dir").join("web").as_path()
+        ));
     }
 
     #[cfg(unix)]

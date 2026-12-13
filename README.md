@@ -19,7 +19,7 @@ The npm package ships prebuilt binaries for macOS (arm64/x64), Linux (x64/arm64)
 npx purge-deps [options]
 ```
 
-With no flags, it walks the current directory using the `js` and `frontend` presets. Preset names only match folders, so a `build` script file or a folder named `yarn.lock` is left alone. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
+With no flags, it walks the current directory using the `js` and `frontend` presets. Preset names only match folders, so a `build` script file is left alone. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
 
 ## Options
 
@@ -60,7 +60,7 @@ With no flags, it walks the current directory using the `js` and `frontend` pres
 
 ## Lockfiles
 
-`--lockfiles` also deletes `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`. They are kept by default because package managers recommend committing them: deleting a lockfile re-resolves every dependency version on the next install, which can bring new conflicts. To reinstall from the lockfile instead, run `pnpm install --frozen-lockfile` or `npm ci` after `purge-deps`.
+`--lockfiles` also deletes the files `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`. Without the flag, only names you pass with `-t` or `-e` delete them, and so does deleting a folder that contains them. They are kept by default because package managers recommend committing them: deleting a lockfile re-resolves every dependency version on the next install, which can bring new conflicts. To reinstall from the lockfile instead, run `pnpm install --frozen-lockfile` or `npm ci` after `purge-deps`.
 
 ## Defaults
 
