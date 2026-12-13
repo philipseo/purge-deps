@@ -19,6 +19,8 @@ pub enum Keep {
     GitUnavailable,
     /// The real parent folder of the path could not be resolved.
     Unresolved,
+    /// A folder inside could not be read, so it may hide a `.git`.
+    Unreadable,
 }
 
 impl Keep {
@@ -28,6 +30,7 @@ impl Keep {
             Self::Tracked => "tracked by git",
             Self::GitUnavailable => "inside a git repository, but git could not list tracked files",
             Self::Unresolved => "could not resolve its real path",
+            Self::Unreadable => "could not read everything inside it",
         }
     }
 }
@@ -50,13 +53,13 @@ const PATHSPECS_PER_CALL: usize = 200;
 pub fn check(candidates: &[(&Path, bool)], tracked_lockfiles: bool) -> Vec<Result<Allow, Keep>> {
     let mut results = vec![Ok(Allow::Untracked); candidates.len()];
 
-    for index in folders_holding_git(candidates) {
-        results[index] = Err(Keep::GitRepository);
+    for (index, keep) in folders_holding_git(candidates) {
+        results[index] = Err(keep);
     }
 
     // Each candidate is checked against every repository above it, because an
     // outer repository may track files inside a nested one.
-    let mut by_root: BTreeMap<PathBuf, Vec<(usize, OsString)>> = BTreeMap::new();
+    let mut by_root: BTreeMap<PathBuf, Vec<Entry>> = BTreeMap::new();
     for (index, (path, _)) in candidates.iter().enumerate() {
         if results[index].is_err() {
             continue;
@@ -66,22 +69,24 @@ pub fn check(candidates: &[(&Path, bool)], tracked_lockfiles: bool) -> Vec<Resul
             continue;
         };
         for root in real.ancestors().skip(1).filter(|dir| has_git(dir)) {
-            let relative = real.strip_prefix(root).expect("ancestor");
-            by_root
-                .entry(root.to_path_buf())
-                .or_default()
-                .push((index, pathspec(relative)));
+            let relative = real.strip_prefix(root).expect("ancestor").to_path_buf();
+            by_root.entry(root.to_path_buf()).or_default().push(Entry {
+                index,
+                relative,
+                real: real.clone(),
+            });
         }
     }
 
     for (root, entries) in by_root {
         for (index, tracked) in tracked_in(&root, &entries) {
             let current = &mut results[index];
+            // A failed lookup wins over a found one, so the lockfile exception
+            // below never deletes a path that some repository could not answer for.
             *current = match (tracked, *current) {
-                (_, Err(keep)) => Err(keep),
-                (Some(false), allow) => allow,
+                (None, _) | (_, Err(Keep::GitUnavailable)) => Err(Keep::GitUnavailable),
                 (Some(true), _) => Err(Keep::Tracked),
-                (None, _) => Err(Keep::GitUnavailable),
+                (Some(false), current) => current,
             };
         }
     }
@@ -101,14 +106,24 @@ fn is_lockfile(path: &Path) -> bool {
         .is_some_and(|name| LOCKFILES.contains(&name))
 }
 
+/// A candidate to look up in one repository.
+struct Entry {
+    index: usize,
+    /// Path from the repository root.
+    relative: PathBuf,
+    /// Real path of the candidate.
+    real: PathBuf,
+}
+
 fn has_git(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
-/// Indexes of folder candidates that hold a `.git` at any depth.
+/// Folder candidates that hold a `.git` at any depth, or a folder that could
+/// not be read.
 ///
 /// Example: `node_modules/pkg/.git` keeps the whole `node_modules`.
-fn folders_holding_git(candidates: &[(&Path, bool)]) -> Vec<usize> {
+fn folders_holding_git(candidates: &[(&Path, bool)]) -> Vec<(usize, Keep)> {
     let folders: Vec<PathBuf> = candidates
         .iter()
         .filter(|(_, is_dir)| *is_dir)
@@ -124,23 +139,26 @@ fn folders_holding_git(candidates: &[(&Path, bool)]) -> Vec<usize> {
     }
     builder.standard_filters(false).follow_links(false);
 
-    // A folder that cannot be read may hide a `.git`, so it counts as one.
-    let found = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let found = Arc::new(Mutex::new(Vec::<(PathBuf, Keep)>::new()));
     builder.build_parallel().run(|| {
         let found = Arc::clone(&found);
         let folders = folders.clone();
+        // Git on a case-insensitive filesystem also treats `.GIT` as a repository.
         Box::new(move |entry| match entry {
-            Ok(entry) if entry.file_name() != ".git" => WalkState::Continue,
+            Ok(entry) if !entry.file_name().eq_ignore_ascii_case(".git") => WalkState::Continue,
             Ok(entry) => {
-                found.lock().expect("git folders").push(entry.into_path());
+                let hit = (entry.into_path(), Keep::GitRepository);
+                found.lock().expect("git folders").push(hit);
                 WalkState::Skip
             }
             Err(error) => {
                 let mut found = found.lock().expect("git folders");
                 match error_path(&error) {
-                    Some(path) => found.push(path),
+                    Some(path) => found.push((path, Keep::Unreadable)),
                     // Without a path the folder is unknown, so keep every folder.
-                    None => found.extend(folders.iter().cloned()),
+                    None => {
+                        found.extend(folders.iter().map(|path| (path.clone(), Keep::Unreadable)))
+                    }
                 }
                 WalkState::Continue
             }
@@ -154,8 +172,21 @@ fn folders_holding_git(candidates: &[(&Path, bool)]) -> Vec<usize> {
     candidates
         .iter()
         .enumerate()
-        .filter(|(_, (path, is_dir))| *is_dir && found.iter().any(|hit| hit.starts_with(path)))
-        .map(|(index, _)| index)
+        .filter(|(_, (_, is_dir))| *is_dir)
+        .filter_map(|(index, (path, _))| {
+            let mut keeps = found
+                .iter()
+                .filter(|(hit, _)| hit.starts_with(path))
+                .map(|(_, keep)| *keep)
+                .peekable();
+            keeps.peek()?;
+            let keep = if keeps.any(|keep| keep == Keep::GitRepository) {
+                Keep::GitRepository
+            } else {
+                Keep::Unreadable
+            };
+            Some((index, keep))
+        })
         .collect()
 }
 
@@ -180,8 +211,8 @@ fn real_parent(path: &Path) -> Option<PathBuf> {
     Some(std::fs::canonicalize(parent).ok()?.join(name))
 }
 
-/// Pathspec that matches the path and everything under it, letting git
-/// compare case and Unicode forms the way the filesystem does.
+/// Pathspec that matches the path and everything under it. `icase` only
+/// folds ASCII letters; other spellings are left to [`same_file_in_index`].
 ///
 /// Example: `pkg/dist` becomes `:(literal,icase)pkg/dist`.
 fn pathspec(relative: &Path) -> OsString {
@@ -203,29 +234,101 @@ fn pathspec(relative: &Path) -> OsString {
 ///
 /// One call answers a whole batch when nothing in it is tracked, which is the
 /// usual case; a batch with tracked files is asked again entry by entry.
-fn tracked_in(root: &Path, entries: &[(usize, OsString)]) -> Vec<(usize, Option<bool>)> {
+fn tracked_in(root: &Path, entries: &[Entry]) -> Vec<(usize, Option<bool>)> {
     let mut answers = Vec::with_capacity(entries.len());
+    let mut non_ascii_index: Option<Option<Vec<PathBuf>>> = None;
     for batch in entries.chunks(PATHSPECS_PER_CALL) {
-        match ls_files(root, batch.iter().map(|(_, spec)| spec)) {
-            Some(false) => answers.extend(batch.iter().map(|(index, _)| (*index, Some(false)))),
-            None => answers.extend(batch.iter().map(|(index, _)| (*index, None))),
-            Some(true) => answers.extend(
-                batch
-                    .iter()
-                    .map(|(index, spec)| (*index, ls_files(root, [spec]))),
-            ),
+        let specs: Vec<OsString> = batch
+            .iter()
+            .map(|entry| pathspec(&entry.relative))
+            .collect();
+        let found = ls_files(root, &specs);
+        for (entry, spec) in batch.iter().zip(&specs) {
+            let mut tracked = match &found {
+                Some(Some(_)) => ls_files(root, [spec]).map(|listed| listed.is_some()),
+                other => other.as_ref().map(Option::is_some),
+            };
+            // A non-ASCII name may be spelled differently in the index (NFC or
+            // NFD, `É` or `é`), so ask the filesystem whether they are the same.
+            if tracked == Some(false) && !is_ascii(&entry.relative) {
+                let index_paths = non_ascii_index.get_or_insert_with(|| non_ascii_paths(root));
+                tracked = index_paths
+                    .as_ref()
+                    .map(|paths| same_file_in_index(root, &entry.real, paths));
+            }
+            answers.push((entry.index, tracked));
         }
     }
     answers
 }
 
-/// Whether `git ls-files` lists anything for the pathspecs. `None` if git failed.
-fn ls_files<'a>(root: &Path, specs: impl IntoIterator<Item = &'a OsString>) -> Option<bool> {
+fn is_ascii(path: &Path) -> bool {
+    path.to_str().is_some_and(str::is_ascii)
+}
+
+/// Index entries whose path has non-ASCII bytes. `None` if git failed.
+fn non_ascii_paths(root: &Path) -> Option<Vec<PathBuf>> {
+    let listed = ls_files(root, std::iter::empty::<&OsString>())?.unwrap_or_default();
+    Some(
+        listed
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty() && !name.is_ascii())
+            .map(path_from_bytes)
+            .collect(),
+    )
+}
+
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(OsStr::from_bytes(bytes))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// Whether an index entry, or a folder above it, is the same file as `real`.
+fn same_file_in_index(root: &Path, real: &Path, index_paths: &[PathBuf]) -> bool {
+    let Some(target) = file_id(real) else {
+        return false;
+    };
+    index_paths.iter().any(|relative| {
+        root.join(relative)
+            .ancestors()
+            .take_while(|path| *path != root)
+            .any(|path| file_id(path).as_ref() == Some(&target))
+    })
+}
+
+#[cfg(unix)]
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = path.symlink_metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// Bytes `git ls-files -z` prints for the pathspecs (every entry when there
+/// are none): `Some(None)` when nothing matched, `None` if git failed.
+fn ls_files<'a>(
+    root: &Path,
+    specs: impl IntoIterator<Item = &'a OsString>,
+) -> Option<Option<Vec<u8>>> {
     let mut command = Command::new("git");
     // Inherited `GIT_DIR` / `GIT_INDEX_FILE` (set inside git hooks) would
-    // point at another repository's index.
+    // point at another repository's index. Windows names ignore case.
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
             command.env_remove(key);
         }
     }
@@ -237,7 +340,10 @@ fn ls_files<'a>(root: &Path, specs: impl IntoIterator<Item = &'a OsString>) -> O
         .args(specs)
         .output()
         .ok()?;
-    output.status.success().then_some(!output.stdout.is_empty())
+    if !output.status.success() {
+        return None;
+    }
+    Some((!output.stdout.is_empty()).then_some(output.stdout))
 }
 
 #[cfg(test)]
@@ -389,6 +495,75 @@ mod tests {
         let _ = check_one(&root.join("dist"), true, false);
 
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn failed_lookup_in_a_nested_repository_keeps_a_tracked_lockfile() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        let inner = root.join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(inner.join("yarn.lock"), "x").unwrap();
+        commit_all(root);
+        // A `.git` file pointing nowhere makes `git ls-files` fail there.
+        fs::write(inner.join(".git"), "gitdir: missing").unwrap();
+
+        let result = check_one(&inner.join("yarn.lock"), false, true);
+
+        assert_eq!(result, Err(Keep::GitUnavailable));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_folder_inside_is_kept_with_its_own_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let locked = dir.path().join("node_modules").join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = check_one(&dir.path().join("node_modules"), true, false);
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        // Root can read anything, so the folder is only unreadable for other users.
+        if fs::read_dir(&locked).is_err() || result != Ok(Allow::Untracked) {
+            assert_eq!(result, Err(Keep::Unreadable));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn upper_case_git_folder_is_a_repository() {
+        let dir = tempdir().unwrap();
+        let modules = dir.path().join("node_modules");
+        fs::create_dir_all(modules.join("pkg").join(".GIT")).unwrap();
+
+        assert_eq!(check_one(&modules, true, false), Err(Keep::GitRepository));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn non_ascii_names_match_whatever_form_the_index_uses() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        let nfd = root.join("\u{1112}\u{1161}\u{11ab}");
+        fs::create_dir_all(nfd.join("dist")).unwrap();
+        fs::write(nfd.join("dist").join("i.js"), "x").unwrap();
+        let accented = root.join("\u{c9}cole");
+        fs::create_dir_all(accented.join("dist")).unwrap();
+        fs::write(accented.join("dist").join("i.js"), "x").unwrap();
+        // Store the NFD spelling as is, the way a repository from another
+        // machine or with `core.precomposeunicode=false` does.
+        git(root, &["-c", "core.precomposeunicode=false", "add", "-A"]);
+
+        assert_eq!(
+            check_one(&nfd.join("dist"), true, false),
+            Err(Keep::Tracked)
+        );
+        let lower = root.join("\u{e9}cole").join("dist");
+        assert_eq!(check_one(&lower, true, false), Err(Keep::Tracked));
     }
 
     #[cfg(target_os = "macos")]
