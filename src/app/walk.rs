@@ -131,12 +131,10 @@ fn collect_candidates(config: &Config, gitignore: &Gitignore) -> Result<Vec<Cand
 /// Whether the walk starts inside `android/` or `ios/`.
 ///
 /// A relative start path such as `.` hides those parents, so this checks the
-/// real path. If the path cannot be resolved, it answers `true` so that
+/// real path. If the real path cannot be resolved, it answers `true` so that
 /// `dist` / `build` are kept rather than deleted on a guess.
 fn start_path_is_native(path: &std::path::Path) -> bool {
-    std::fs::canonicalize(path)
-        .or_else(|_| std::path::absolute(path))
-        .map_or(true, |root| match_rule::is_native_project_path(&root))
+    std::fs::canonicalize(path).map_or(true, |root| match_rule::is_native_project_path(&root))
 }
 
 /// Decide Skip / collect / continue for one directory entry.
@@ -431,12 +429,16 @@ mod tests {
     }
 
     #[test]
-    fn start_path_is_native_without_resolving_the_real_path() {
-        let missing = Path::new("missing-dir").join("android").join("app");
-        assert!(start_path_is_native(&missing));
-        assert!(!start_path_is_native(
-            Path::new("missing-dir").join("web").as_path()
-        ));
+    fn start_path_is_native_checks_the_real_path_and_keeps_builds_when_unsure() {
+        let dir = tempdir().unwrap();
+        let web = dir.path().join("web");
+        let android_app = dir.path().join("android").join("app");
+        fs::create_dir_all(&web).unwrap();
+        fs::create_dir_all(&android_app).unwrap();
+
+        assert!(!start_path_is_native(&web));
+        assert!(start_path_is_native(&android_app));
+        assert!(start_path_is_native(&dir.path().join("missing")));
     }
 
     #[cfg(unix)]

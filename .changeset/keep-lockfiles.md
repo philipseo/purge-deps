@@ -2,7 +2,7 @@
 "purge-deps": major
 ---
 
-Keep lockfiles by default. `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb` are deleted only with the new `--lockfiles` flag, because deleting them re-resolves every dependency version.
+Keep lockfiles by default. The `js` preset no longer deletes `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`, because deleting them re-resolves every dependency version. Pass the new `--lockfiles` flag to delete them as before.
 
 Also safer matching:
 
