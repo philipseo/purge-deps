@@ -32,6 +32,30 @@ pub enum MatchRule {
     NameWithSibling(&'static str, &'static [&'static str]),
 }
 
+/// Kind of entry a matched name may delete.
+///
+/// Example: preset `node_modules` is [`Kind::Dir`], so a file named
+/// `node_modules` is left alone. Names from `-t` / `-e` are [`Kind::Any`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Dir,
+    File,
+    Any,
+}
+
+impl Kind {
+    /// Whether an entry of this type may be deleted for this kind.
+    ///
+    /// A symlink is accepted for both kinds because only the link is removed.
+    pub fn accepts(self, is_dir: bool, is_file: bool, is_symlink: bool) -> bool {
+        match self {
+            Self::Dir => is_dir || is_symlink,
+            Self::File => is_file || is_symlink,
+            Self::Any => is_dir || is_file || is_symlink,
+        }
+    }
+}
+
 /// Names that must never be deleted, even if a rule or `-t` lists them.
 ///
 /// Example: `is_protected(OsStr::new(".git"))` is true.
@@ -44,11 +68,21 @@ impl MatchRule {
     ///
     /// Example: `PathSuffix(&["android", "build"]).matches("app/android/build")` is true.
     pub fn matches(&self, path: &Path) -> bool {
+        self.matches_under(path, false)
+    }
+
+    /// Same as [`MatchRule::matches`], for a walk whose start path is inside
+    /// `android/` or `ios/` when `root_is_native` is true.
+    ///
+    /// Example: running inside `app/android` keeps `app/android/app/build`,
+    /// the same as running from `app`.
+    pub fn matches_under(&self, path: &Path, root_is_native: bool) -> bool {
         match *self {
             Self::ExactName(name) => file_name_eq(path, name),
             Self::PathSuffix(suffix) => path_has_suffix(path, suffix),
             Self::NameInJsPackage(name) => {
                 file_name_eq(path, name)
+                    && !root_is_native
                     && !is_native_project_path(path)
                     && parent_has_package_json(path)
             }
@@ -78,7 +112,7 @@ fn path_has_suffix(path: &Path, suffix: &[&str]) -> bool {
 /// True when any path component is a native project folder (`android` or `ios`).
 ///
 /// Example: `mobile/android/app/build` is native; `packages/web/build` is not.
-fn is_native_project_path(path: &Path) -> bool {
+pub fn is_native_project_path(path: &Path) -> bool {
     path.iter()
         .any(|component| component == "android" || component == "ios")
 }

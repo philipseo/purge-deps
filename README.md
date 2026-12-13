@@ -1,6 +1,6 @@
 # purge-deps
 
-`purge-deps` deletes JavaScript dependency leftovers and frontend build caches in a repo or monorepo. React Native / Expo leftovers are opt-in.
+`purge-deps` deletes JavaScript dependency leftovers and frontend build caches in a repo or monorepo. React Native / Expo leftovers are opt-in. Lockfiles are kept unless you pass `--lockfiles`.
 
 Run `--dry-run` first if you want to see what would be removed.
 
@@ -19,7 +19,7 @@ The npm package ships prebuilt binaries for macOS (arm64/x64), Linux (x64/arm64)
 npx purge-deps [options]
 ```
 
-With no flags, it walks the current directory using the `js` and `frontend` presets. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
+With no flags, it walks the current directory using the `js` and `frontend` presets. Preset names only match folders, so a `build` script file or a folder named `yarn.lock` is left alone. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
 
 ## Options
 
@@ -29,21 +29,24 @@ With no flags, it walks the current directory using the `js` and `frontend` pres
     --preset <presets>             Comma-separated presets (default: js,frontend)
 -t, --targets <targets>            Replace delete targets; ignores presets
 -e, --extends <targets>            Add names to the active preset targets
--i, --ignore <folders>             Add names to the default ignore list
+    --lockfiles                    Also delete lockfiles
+-i, --ignore <folders>             Add folder names to the default ignore list
     --replace-ignore <folders>     Replace the ignore list entirely
 -g, --gitignore, --gi <true|false> Read `{path}/.gitignore` (default: true)
     --dry-run                      List matches without deleting them
 ```
 
-`-t` and `-e` cannot be combined. `-i` and `--replace-ignore` cannot be combined.
+`-t` and `-e` cannot be combined. `-t` and `--lockfiles` cannot be combined. `-i` and `--replace-ignore` cannot be combined.
 
-`-t` and `-e` match basenames exactly. `-e dist` deletes every `dist` folder, including ones the `frontend` preset would leave alone (no `package.json`, or under `android/` / `ios/`).
+`-i` and `--replace-ignore` take folder names, not paths: `vendor` works, `./vendor` and `vendor/` are rejected.
+
+`-t` and `-e` match basenames exactly, files and folders alike. `-e dist` deletes every `dist` folder, including ones the `frontend` preset would leave alone (no `package.json`, or under `android/` / `ios/`).
 
 ## Presets
 
 | Preset     | Default | What it matches |
 |------------|---------|-----------------|
-| `js`       | yes     | `node_modules`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock`, `bun.lockb` |
+| `js`       | yes     | `node_modules` |
 | `frontend` | yes     | `.next`, `.nuxt`, `.output`, `.nitro`, `.svelte-kit`, `.vite`, `.turbo`, `.parcel-cache`, `.vercel/output` |
 | `mobile`   | no      | `.expo`, `.expo-shared`, `ios/Pods`, `ios/build`, `android/build`, `android/app/build`, `android/.gradle`, `android/.cxx`, `android/app/.cxx` |
 
@@ -54,6 +57,10 @@ With no flags, it walks the current directory using the `js` and `frontend` pres
 - `.vercel/output` — not the whole `.vercel` directory
 
 `mobile` does not delete the `ios/` or `android/` source trees themselves.
+
+## Lockfiles
+
+`--lockfiles` also deletes `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`. They are kept by default because package managers recommend committing them: deleting a lockfile re-resolves every dependency version on the next install, which can bring new conflicts. To reinstall from the lockfile instead, run `pnpm install --frozen-lockfile` or `npm ci` after `purge-deps`.
 
 ## Defaults
 
@@ -75,6 +82,9 @@ npx purge-deps -p ./apps
 
 # JavaScript leftovers only (no .next / dist / .turbo)
 npx purge-deps --preset js
+
+# Also delete lockfiles
+npx purge-deps --lockfiles
 
 # Include Expo / React Native leftovers
 npx purge-deps --preset js,frontend,mobile

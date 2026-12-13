@@ -55,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn deletes_default_targets() {
+    fn deletes_default_targets_but_keeps_lockfiles() {
         let dir = tempdir().unwrap();
         let node_modules = dir.path().join("node_modules");
         fs::create_dir(&node_modules).unwrap();
@@ -66,7 +66,7 @@ mod tests {
         run(config_without_gitignore(dir.path())).unwrap();
 
         assert!(!dir.path().join("node_modules").exists());
-        assert!(!dir.path().join("package-lock.json").exists());
+        assert!(dir.path().join("package-lock.json").exists());
         assert!(dir.path().join("keep.txt").exists());
     }
 

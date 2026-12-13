@@ -1,6 +1,6 @@
-use super::match_rule::MatchRule;
-use super::presets::{self, DEFAULT_PRESETS, Preset};
-use std::collections::HashSet;
+use super::match_rule::{Kind, MatchRule};
+use super::presets::{self, DEFAULT_PRESETS, LOCKFILES, Preset};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -19,6 +19,10 @@ pub struct Config {
     ///
     /// Example: `NameInJsPackage("dist")` from the frontend preset.
     pub extra_rules: Vec<MatchRule>,
+    /// Kind of entry each name in `targets` may delete. Missing names are [`Kind::Any`].
+    ///
+    /// Example: preset `node_modules` is [`Kind::Dir`]; `--lockfiles` adds files.
+    pub kinds: HashMap<String, Kind>,
 }
 
 impl Config {
@@ -47,6 +51,7 @@ impl Config {
             dry_run: false,
             presets: Vec::new(),
             extra_rules: Vec::new(),
+            kinds: HashMap::new(),
         };
         config.apply_presets(DEFAULT_PRESETS);
         config
@@ -54,19 +59,41 @@ impl Config {
 
     /// Replace `targets` and `extra_rules` with the union of these presets.
     ///
-    /// Example: `apply_presets(&[Preset::Js])` is lockfiles + `node_modules` only.
+    /// Example: `apply_presets(&[Preset::Js])` is `node_modules` only.
     pub fn apply_presets(&mut self, presets: &[Preset]) {
         self.presets = presets.to_vec();
         let (targets, extra_rules) = presets::collect_rules(presets);
+        self.kinds = targets
+            .iter()
+            .map(|name| (name.clone(), Kind::Dir))
+            .collect();
         self.targets = targets;
         self.extra_rules = extra_rules;
     }
 
-    /// Target names as an `O(1)` set for walk matching.
+    /// Add lockfiles as file targets.
     ///
-    /// Example: `target_set().contains(OsStr::new("node_modules"))`.
-    pub fn target_set(&self) -> HashSet<OsString> {
-        self.targets.iter().map(OsString::from).collect()
+    /// Example: `--lockfiles` deletes `pnpm-lock.yaml` but not a folder named `yarn.lock`.
+    pub fn include_lockfiles(&mut self) {
+        for name in LOCKFILES {
+            if !self.targets.iter().any(|existing| existing == name) {
+                self.targets.push(name.to_string());
+            }
+            self.kinds.insert(name.to_string(), Kind::File);
+        }
+    }
+
+    /// Target names with their kind, as an `O(1)` map for walk matching.
+    ///
+    /// Example: `target_set().get(OsStr::new("node_modules"))` is `Some(&Kind::Dir)`.
+    pub fn target_set(&self) -> HashMap<OsString, Kind> {
+        self.targets
+            .iter()
+            .map(|name| {
+                let kind = self.kinds.get(name).copied().unwrap_or(Kind::Any);
+                (OsString::from(name), kind)
+            })
+            .collect()
     }
 
     /// Ignore names as an `O(1)` set for walk matching.
@@ -79,11 +106,11 @@ impl Config {
     /// Exact names from `targets` plus [`MatchRule::ExactName`] entries in `extra_rules`.
     ///
     /// Example: `targets` of `node_modules` plus `ExactName(".next")` both land in this set.
-    pub fn exact_name_set(&self) -> HashSet<OsString> {
+    pub fn exact_name_set(&self) -> HashMap<OsString, Kind> {
         let mut names = self.target_set();
         for rule in &self.extra_rules {
             if let MatchRule::ExactName(name) = rule {
-                names.insert(OsString::from(*name));
+                names.entry(OsString::from(*name)).or_insert(Kind::Dir);
             }
         }
         names
@@ -160,10 +187,9 @@ mod tests {
     #[test]
     fn name_sets_are_hash_lookups() {
         let config = Config::new(".");
-        assert!(
-            config
-                .target_set()
-                .contains(&OsString::from("node_modules"))
+        assert_eq!(
+            config.target_set().get(&OsString::from("node_modules")),
+            Some(&Kind::Dir)
         );
         assert!(config.ignore_set().contains(&OsString::from("src")));
         assert!(!config.ignore_set().contains(&OsString::from(".turbo")));
