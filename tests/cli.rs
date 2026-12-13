@@ -355,18 +355,17 @@ fn deep_trees_are_deleted_under_a_low_open_file_limit() {
         fs::write(deep.join("f"), "x").unwrap();
     }
 
-    let script = format!(
-        "ulimit -n 64 && exec '{}' -p '{}' -g false",
-        bin_path().display(),
-        dir.path().display()
-    );
     let output = std::process::Command::new("sh")
-        .args(["-c", &script])
+        .args(["-c", "ulimit -n 64 && exec \"$0\" -p \"$1\" -g false"])
+        .arg(bin_path())
+        .arg(dir.path())
         .output()
         .unwrap();
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.matches("Deleting folder").count(), 4, "{stdout}");
     for name in ["a", "b", "c", "d"] {
         assert!(
             !dir.path().join(name).join("node_modules").exists(),

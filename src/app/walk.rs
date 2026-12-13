@@ -107,7 +107,7 @@ fn delete_all(candidates: &[Candidate]) -> Vec<std::io::Result<()>> {
                         let Some(candidate) = candidates.get(index) else {
                             break done;
                         };
-                        done.push((index, delete(candidate)));
+                        done.push((index, delete(candidate, true)));
                     }
                 })
             })
@@ -124,15 +124,23 @@ fn delete_all(candidates: &[Candidate]) -> Vec<std::io::Result<()>> {
         .zip(candidates)
         .map(|(result, candidate)| match result.expect("deleted") {
             Ok(()) => Ok(()),
-            Err(_) => delete(candidate),
+            // Already announced, so the retry prints nothing.
+            Err(_) => delete(candidate, false),
         })
         .collect()
 }
 
-fn delete(candidate: &Candidate) -> std::io::Result<()> {
+fn delete(candidate: &Candidate, announce: bool) -> std::io::Result<()> {
+    let path = super::show(&candidate.path);
     if candidate.is_dir {
+        if announce {
+            println!("Deleting folder: {path}");
+        }
         purge::delete_dir(&candidate.path)
     } else {
+        if announce {
+            println!("Deleting file: {path}");
+        }
         purge::delete_file(&candidate.path)
     }
 }
