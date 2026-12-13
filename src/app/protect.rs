@@ -15,7 +15,7 @@ pub enum Keep {
     GitRepository,
     /// The path is, or contains, a file tracked by a git repository above it.
     Tracked,
-    /// The path is inside a git repository, but its tracked files could not be listed.
+    /// The path is inside a git repository, but whether git tracks it is unknown.
     GitUnavailable,
     /// The real parent folder of the path could not be resolved.
     Unresolved,
@@ -28,7 +28,9 @@ impl Keep {
         match self {
             Self::GitRepository => "holds a .git",
             Self::Tracked => "tracked by git",
-            Self::GitUnavailable => "inside a git repository, but git could not list tracked files",
+            Self::GitUnavailable => {
+                "inside a git repository, but could not tell whether git tracks it"
+            }
             Self::Unresolved => "could not resolve its real path",
             Self::Unreadable => "could not read everything inside it",
         }
@@ -230,7 +232,7 @@ fn pathspec(relative: &Path) -> OsString {
     spec
 }
 
-/// For each entry, `Some(true)` if git tracks it, `None` if git failed.
+/// For each entry, `Some(true)` if git tracks it, `None` if that is unknown.
 ///
 /// One call answers a whole batch when nothing in it is tracked, which is the
 /// usual case; a batch with tracked files is asked again entry by entry.
@@ -271,8 +273,9 @@ fn is_ascii(path: &Path) -> bool {
 struct IndexIds {
     paths: Vec<PathBuf>,
     has_non_ascii: bool,
-    /// File IDs of entry prefixes per (depth, ASCII entries included).
-    ids: HashMap<(usize, bool), HashSet<FileId>>,
+    /// File IDs of entry prefixes per (depth, ASCII entries included), and
+    /// whether some prefix failed for a reason other than not existing.
+    ids: HashMap<(usize, bool), (HashSet<FileId>, bool)>,
 }
 
 impl IndexIds {
@@ -293,7 +296,7 @@ impl IndexIds {
     }
 
     /// Whether some index entry, or a folder above it, is the same file as
-    /// `real`. `None` if the candidate's own file ID cannot be read.
+    /// `real`. `None` if a file ID needed for the answer cannot be read.
     ///
     /// An ASCII candidate can only differ from an ASCII entry by case, which
     /// the pathspec already covers, so only non-ASCII entries are compared.
@@ -302,22 +305,38 @@ impl IndexIds {
         if !with_ascii && !self.has_non_ascii {
             return Some(false);
         }
-        let target = file_id(real)?;
+        let target = file_id(real).ok()?;
         let depth = relative.components().count();
         let paths = &self.paths;
-        let ids = self.ids.entry((depth, with_ascii)).or_insert_with(|| {
+        let (ids, unsure) = self.ids.entry((depth, with_ascii)).or_insert_with(|| {
             let prefixes: HashSet<PathBuf> = paths
                 .iter()
                 .filter(|path| with_ascii || !is_ascii(path))
                 .filter(|path| path.components().count() >= depth)
                 .map(|path| path.components().take(depth).collect())
                 .collect();
-            prefixes
-                .iter()
-                .filter_map(|prefix| file_id(&root.join(prefix)))
-                .collect()
+            let mut ids = HashSet::new();
+            let mut unsure = false;
+            for prefix in &prefixes {
+                match file_id(&root.join(prefix)) {
+                    Ok(id) => {
+                        ids.insert(id);
+                    }
+                    // A tracked file missing from disk cannot be the candidate.
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    // e.g. a name too long in another Unicode form.
+                    Err(_) => unsure = true,
+                }
+            }
+            (ids, unsure)
         });
-        Some(ids.contains(&target))
+        if ids.contains(&target) {
+            Some(true)
+        } else if *unsure {
+            None
+        } else {
+            Some(false)
+        }
     }
 }
 
@@ -339,15 +358,15 @@ type FileId = (u64, u64);
 type FileId = PathBuf;
 
 #[cfg(unix)]
-fn file_id(path: &Path) -> Option<FileId> {
+fn file_id(path: &Path) -> std::io::Result<FileId> {
     use std::os::unix::fs::MetadataExt;
-    let metadata = path.symlink_metadata().ok()?;
-    Some((metadata.dev(), metadata.ino()))
+    let metadata = path.symlink_metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
-fn file_id(path: &Path) -> Option<FileId> {
-    std::fs::canonicalize(path).ok()
+fn file_id(path: &Path) -> std::io::Result<FileId> {
+    std::fs::canonicalize(path)
 }
 
 /// Bytes `git ls-files -z` prints for the pathspecs (every entry when there
@@ -566,6 +585,48 @@ mod tests {
 
         if unreadable {
             assert_eq!(result, Err(Keep::Unreadable));
+        }
+    }
+
+    #[test]
+    fn unknown_file_id_keeps_the_path() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir_all(root.join("\u{e9}")).unwrap();
+        fs::write(root.join("\u{e9}").join("f"), "x").unwrap();
+        commit_all(root);
+
+        // The parent exists, so only the candidate's own file ID is missing.
+        fs::create_dir_all(root.join("\u{fc}")).unwrap();
+        let missing = root.join("\u{fc}").join("dist");
+
+        // As a file, so the folder walk does not report it first.
+        assert_eq!(check_one(&missing, false, false), Err(Keep::GitUnavailable));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_index_prefix_keeps_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        let locked = root.join("locked");
+        fs::create_dir_all(locked.join("\u{e9}")).unwrap();
+        fs::write(locked.join("\u{e9}").join("f"), "x").unwrap();
+        commit_all(root);
+        let candidate = root.join("\u{fc}").join("dist");
+        fs::create_dir_all(&candidate).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Root can read anything, so the prefix is only unreadable for other users.
+        let unreadable = locked.join("\u{e9}").symlink_metadata().is_err();
+        let result = check_one(&candidate, true, false);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+        if unreadable {
+            assert_eq!(result, Err(Keep::GitUnavailable));
         }
     }
 
