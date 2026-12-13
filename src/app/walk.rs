@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -35,6 +36,7 @@ pub fn purge(config: &Config) -> Result<Report, Error> {
     let decisions = protect::check(&checks, config.lockfiles);
 
     let mut report = Report::default();
+    let mut to_delete = Vec::new();
     for (candidate, decision) in candidates.into_iter().zip(decisions) {
         let allow = match decision {
             Ok(allow) => allow,
@@ -60,23 +62,71 @@ pub fn purge(config: &Config) -> Result<Report, Error> {
             } else {
                 println!("Would delete file: {path}{tracked}");
             }
+            report.deleted.push(candidate.path);
         } else {
-            let deleted = if candidate.is_dir {
-                purge::delete_dir(&candidate.path)
-            } else {
-                purge::delete_file(&candidate.path)
-            };
-            // Keep going so one locked folder does not leave the rest behind.
-            if let Err(error) = deleted {
+            to_delete.push(candidate);
+        }
+    }
+
+    let results = delete_all(&to_delete);
+    for (candidate, deleted) in to_delete.into_iter().zip(results) {
+        // Keep going so one locked folder does not leave the rest behind.
+        match deleted {
+            Ok(()) => report.deleted.push(candidate.path),
+            Err(error) => {
                 eprintln!("Failed to delete {}: {error}", super::show(&candidate.path));
                 report.failed.push(candidate.path);
-                continue;
             }
         }
-        report.deleted.push(candidate.path);
     }
 
     Ok(report)
+}
+
+/// Most deletes running at once. Deleting is disk-bound, and more threads were
+/// slower when measured.
+const DELETE_THREADS: usize = 4;
+
+/// Delete candidates on a few threads. Results keep the input order.
+///
+/// Example: eight `node_modules` folders are removed by four threads.
+fn delete_all(candidates: &[Candidate]) -> Vec<std::io::Result<()>> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(DELETE_THREADS)
+        .min(candidates.len());
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<std::io::Result<()>>>> =
+        candidates.iter().map(|_| Mutex::new(None)).collect();
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(candidate) = candidates.get(index) else {
+                        break;
+                    };
+                    let deleted = if candidate.is_dir {
+                        purge::delete_dir(&candidate.path)
+                    } else {
+                        purge::delete_file(&candidate.path)
+                    };
+                    *results[index].lock().expect("delete result") = Some(deleted);
+                }
+            });
+        }
+    });
+
+    results
+        .into_iter()
+        .map(|result| {
+            result
+                .into_inner()
+                .expect("delete result")
+                .expect("deleted")
+        })
+        .collect()
 }
 
 /// Load `{config.path}/.gitignore` as glob rules. Missing files print a notice.
@@ -256,6 +306,27 @@ mod tests {
         let mut config = Config::new(path);
         config.use_gitignore = false;
         config
+    }
+
+    #[test]
+    fn delete_all_keeps_results_in_input_order() {
+        let dir = tempdir().unwrap();
+        let candidates: Vec<Candidate> = (0..6)
+            .map(|index| {
+                let path = dir.path().join(format!("d{index}"));
+                // Leave one folder missing so its delete fails.
+                if index != 3 {
+                    fs::create_dir_all(path.join("x")).unwrap();
+                }
+                Candidate { path, is_dir: true }
+            })
+            .collect();
+
+        let results = delete_all(&candidates);
+
+        let failed: Vec<bool> = results.iter().map(Result::is_err).collect();
+        assert_eq!(failed, vec![false, false, false, true, false, false]);
+        assert!(candidates.iter().all(|candidate| !candidate.path.exists()));
     }
 
     #[test]
