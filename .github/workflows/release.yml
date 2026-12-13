@@ -141,7 +141,7 @@ jobs:
           TARBALL: ${{ runner.temp }}/package/${{ needs.build.outputs.tarball }}
           VERSION: ${{ needs.build.outputs.version }}
           REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
-        # 같은 gitHead로 이미 게시된 버전은 게시 단계가 건너뛰므로, 게시본이 이 실행에서 만든 것인지 여기서 본다
+        # 같은 gitHead로 이미 게시된 버전은 게시 단계가 건너뛰므로, 게시본이 이 저장소의 release workflow가 이 커밋으로 만든 것인지 여기서 본다
         run: |
           head=$(npm view "$PACKAGE@$VERSION" gitHead)
           [ "$head" = "$GITHUB_SHA" ] || { echo "::error::gitHead $head is not $GITHUB_SHA"; exit 1; }
