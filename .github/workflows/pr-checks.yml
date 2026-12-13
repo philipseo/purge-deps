@@ -1,0 +1,48 @@
+name: PR Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check formatting
+        shell: bash
+        run: cargo fmt --check
+
+      - name: Run clippy
+        shell: bash
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        shell: bash
+        run: cargo test --locked
+
+  security:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: philipseo/actions/.github/workflows/reusable-security-scan.yml@130e441f82cdf172ae899b59e318b63361509e66 # v0.4.3
