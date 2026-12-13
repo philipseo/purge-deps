@@ -1,5 +1,5 @@
 use super::match_rule::MatchRule;
-use super::presets::{self, Preset, DEFAULT_PRESETS};
+use super::presets::{self, DEFAULT_PRESETS, Preset};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -150,17 +150,21 @@ mod tests {
         assert!(config.targets.contains(&".turbo".to_string()));
         assert!(!config.targets.contains(&".expo".to_string()));
         assert!(!config.ignore.contains(&".turbo".to_string()));
-        assert!(config
-            .extra_rules
-            .contains(&MatchRule::NameInJsPackage("dist")));
+        assert!(
+            config
+                .extra_rules
+                .contains(&MatchRule::NameInJsPackage("dist"))
+        );
     }
 
     #[test]
     fn name_sets_are_hash_lookups() {
         let config = Config::new(".");
-        assert!(config
-            .target_set()
-            .contains(&OsString::from("node_modules")));
+        assert!(
+            config
+                .target_set()
+                .contains(&OsString::from("node_modules"))
+        );
         assert!(config.ignore_set().contains(&OsString::from("src")));
         assert!(!config.ignore_set().contains(&OsString::from(".turbo")));
     }

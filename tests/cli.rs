@@ -8,18 +8,7 @@ fn bin() -> Command {
 }
 
 fn bin_path() -> PathBuf {
-    if let Ok(path) = std::env::var("CARGO_BIN_EXE_purge_deps") {
-        return PathBuf::from(path);
-    }
-
-    // Some test runners omit CARGO_BIN_EXE_*. The binary sits next to `deps/`.
-    let mut path = std::env::current_exe().expect("test executable");
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.push(format!("purge-deps{}", std::env::consts::EXE_SUFFIX));
-    path
+    PathBuf::from(env!("CARGO_BIN_EXE_purge-deps"))
 }
 
 #[test]

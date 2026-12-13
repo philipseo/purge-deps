@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use super::config::{parse_list, Config};
+use super::config::{Config, parse_list};
 use super::presets::Preset;
 
 /// Flag names accepted without `--` (`path` → `--path`).
