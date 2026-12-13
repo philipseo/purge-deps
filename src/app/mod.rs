@@ -14,6 +14,22 @@ mod walk;
 pub use config::Config;
 pub use error::Error;
 
+/// Path as plain text for one output line, with control characters escaped
+/// so a file name cannot start a new line.
+///
+/// Example: `a\nb/node_modules` prints as `a\\nb/node_modules`.
+pub(crate) fn show(path: &std::path::Path) -> String {
+    let mut shown = String::new();
+    for c in path.display().to_string().chars() {
+        if c.is_control() {
+            shown.extend(c.escape_default());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 /// Paths that were deleted (or would be deleted in dry-run) during a run.
 ///
 /// Example: after removing `./app/node_modules`, `deleted` contains that path.
@@ -22,26 +38,40 @@ pub struct Report {
     pub deleted: Vec<std::path::PathBuf>,
     /// Matched paths kept because git tracks them or they hold a `.git`.
     pub skipped: Vec<std::path::PathBuf>,
+    /// Paths whose delete failed. The run still deletes the rest.
+    pub failed: Vec<std::path::PathBuf>,
 }
 
-/// Print the resolved config, then collect and delete matching files.
+impl Report {
+    /// One line for the end of a run.
+    ///
+    /// Example: `Done: 3 deleted, 1 skipped, 1 failed`; with `--dry-run`,
+    /// `Done: 3 would be deleted`.
+    pub fn summary(&self, dry_run: bool) -> String {
+        let verb = if dry_run {
+            "would be deleted"
+        } else {
+            "deleted"
+        };
+        let mut line = format!("Done: {} {verb}", self.deleted.len());
+        if !self.skipped.is_empty() {
+            line.push_str(&format!(", {} skipped", self.skipped.len()));
+        }
+        if !self.failed.is_empty() {
+            line.push_str(&format!(", {} failed", self.failed.len()));
+        }
+        line
+    }
+}
+
+/// Collect and delete matching files, then print a summary line.
 ///
 /// Example: `run(Config::new("."))` uses `js` + `frontend` under `.`.
 /// Gitignore globs are read from `{path}/.gitignore`.
 pub fn run(config: Config) -> Result<Report, Error> {
-    let preset_names: Vec<_> = config
-        .presets
-        .iter()
-        .map(|preset| preset.as_str())
-        .collect();
-    println!("PATH: {}", config.path.display());
-    println!("PRESETS: {preset_names:?}");
-    println!("TARGETS: {:?}", config.targets);
-    println!("IGNORE: {:?}", config.ignore);
-    println!("USE_GITIGNORE: {:?}", config.use_gitignore);
-    println!("DRY_RUN: {:?}", config.dry_run);
-
-    walk::purge(&config)
+    let report = walk::purge(&config)?;
+    println!("{}", report.summary(config.dry_run));
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -50,6 +80,12 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use tempfile::tempdir;
+
+    #[test]
+    fn show_escapes_control_characters_only() {
+        let path = Path::new("caf\u{e9}/a\nDone: 0 deleted/node_modules");
+        assert_eq!(show(path), "caf\u{e9}/a\\nDone: 0 deleted/node_modules");
+    }
 
     fn config_without_gitignore(path: &Path) -> Config {
         let mut config = Config::new(path);

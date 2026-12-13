@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::env;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -8,18 +7,7 @@ use super::config::{Config, parse_list};
 use super::match_rule::Kind;
 use super::presets::Preset;
 
-/// Flag names accepted without `--` (`path` → `--path`).
-const BARE_FLAGS: &[&str] = &[
-    "help",
-    "path",
-    "targets",
-    "extends",
-    "ignore",
-    "gitignore",
-    "preset",
-];
-
-/// Command-line arguments. Dash-less aliases are normalized before clap sees them.
+/// Command-line arguments.
 ///
 /// Example: `purge-deps -p ./apps -e dist` → path `./apps`, targets = defaults + `dist`.
 #[derive(Debug, Parser)]
@@ -120,35 +108,11 @@ fn parse_folder_names(value: &str) -> Result<String, String> {
     }
 }
 
-/// Map bare flag names (`path`, `-gi`) to clap long options.
+/// Parse process argv.
 ///
-/// Example: `["purge-deps", "path", "./apps", "-gi", "false"]`
-/// → `["purge-deps", "--path", "./apps", "--gitignore", "false"]`.
-pub fn normalize_args<I, S>(args: I) -> Vec<String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    args.into_iter()
-        .map(|arg| {
-            let arg = arg.as_ref();
-            if BARE_FLAGS.contains(&arg) {
-                format!("--{arg}")
-            } else if arg == "-gi" {
-                // clap short flags are one character; `-gi` is `--gitignore`.
-                "--gitignore".to_string()
-            } else {
-                arg.to_string()
-            }
-        })
-        .collect()
-}
-
-/// Parse process argv after mapping bare flag names.
-///
-/// Example: `purge-deps path .` is accepted the same as `purge-deps --path .`.
+/// Example: `purge-deps -p ./apps --dry-run`.
 pub fn parse() -> Args {
-    Args::parse_from(normalize_args(env::args()))
+    Args::parse()
 }
 
 impl From<Args> for Config {
@@ -205,17 +169,14 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn normalize_dashless_and_gi() {
-        let args = normalize_args(["purge-deps", "path", "./apps", "-gi", "false"]);
-        assert_eq!(
-            args,
-            vec!["purge-deps", "--path", "./apps", "--gitignore", "false"]
-        );
+    fn dashless_flags_and_short_gi_are_rejected() {
+        assert!(Args::try_parse_from(["purge-deps", "path", "./apps"]).is_err());
+        assert!(Args::try_parse_from(["purge-deps", "-gi", "false"]).is_err());
     }
 
     #[test]
     fn targets_replaces_defaults() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "-t", "foo, bar"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "-t", "foo, bar"]).unwrap();
         let config = Config::from(args);
         assert_eq!(config.targets, vec!["foo", "bar"]);
         assert!(config.extra_rules.is_empty());
@@ -224,7 +185,7 @@ mod tests {
 
     #[test]
     fn extends_appends_to_defaults() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "-e", "custom"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "-e", "custom"]).unwrap();
         let config = Config::from(args);
         assert!(config.targets.contains(&"node_modules".to_string()));
         assert!(config.targets.contains(&"custom".to_string()));
@@ -232,13 +193,13 @@ mod tests {
 
     #[test]
     fn targets_conflicts_with_extends() {
-        let result = Args::try_parse_from(normalize_args(["purge-deps", "-t", "a", "-e", "b"]));
+        let result = Args::try_parse_from(["purge-deps", "-t", "a", "-e", "b"]);
         assert!(result.is_err());
     }
 
     #[test]
     fn ignore_extends_defaults() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "-i", "vendor"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "-i", "vendor"]).unwrap();
         let config = Config::from(args);
         assert!(config.ignore.contains(&"vendor".to_string()));
         assert!(config.ignore.contains(&".git".to_string()));
@@ -247,30 +208,29 @@ mod tests {
 
     #[test]
     fn replace_ignore_replaces_defaults() {
-        let args =
-            Args::try_parse_from(normalize_args(["purge-deps", "--replace-ignore", "vendor"]))
-                .unwrap();
+        let args = Args::try_parse_from(["purge-deps", "--replace-ignore", "vendor"]).unwrap();
         let config = Config::from(args);
         assert_eq!(config.ignore, vec!["vendor"]);
     }
 
     #[test]
     fn gitignore_false_disables() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "-gi", "false"])).unwrap();
-        let config = Config::from(args);
-        assert!(!config.use_gitignore);
+        for flag in ["-g", "--gi", "--gitignore"] {
+            let args = Args::try_parse_from(["purge-deps", flag, "false"]).unwrap();
+            assert!(!Config::from(args).use_gitignore, "{flag}");
+        }
     }
 
     #[test]
     fn dry_run_flag() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "--dry-run"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "--dry-run"]).unwrap();
         let config = Config::from(args);
         assert!(config.dry_run);
     }
 
     #[test]
     fn default_presets_are_js_frontend() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps"]).unwrap();
         let config = Config::from(args);
         assert_eq!(config.presets, vec![Preset::Js, Preset::Frontend]);
         assert!(config.targets.contains(&".next".to_string()));
@@ -279,7 +239,7 @@ mod tests {
 
     #[test]
     fn preset_js_drops_frontend() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "--preset", "js"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "--preset", "js"]).unwrap();
         let config = Config::from(args);
         assert_eq!(config.presets, vec![Preset::Js]);
         assert!(config.targets.contains(&"node_modules".to_string()));
@@ -289,12 +249,7 @@ mod tests {
 
     #[test]
     fn preset_mobile_is_opt_in() {
-        let args = Args::try_parse_from(normalize_args([
-            "purge-deps",
-            "--preset",
-            "js,frontend,mobile",
-        ]))
-        .unwrap();
+        let args = Args::try_parse_from(["purge-deps", "--preset", "js,frontend,mobile"]).unwrap();
         let config = Config::from(args);
         assert!(config.targets.contains(&".expo".to_string()));
         assert!(config.targets.contains(&".next".to_string()));
@@ -302,14 +257,14 @@ mod tests {
 
     #[test]
     fn lockfiles_flag_adds_lockfiles() {
-        let args = Args::try_parse_from(normalize_args(["purge-deps"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps"]).unwrap();
         assert!(
             !Config::from(args)
                 .targets
                 .contains(&"pnpm-lock.yaml".to_string())
         );
 
-        let args = Args::try_parse_from(normalize_args(["purge-deps", "--lockfiles"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "--lockfiles"]).unwrap();
         assert!(
             Config::from(args)
                 .targets
@@ -319,13 +274,9 @@ mod tests {
 
     #[test]
     fn extends_matches_any_kind_even_for_preset_names() {
-        let args = Args::try_parse_from(normalize_args([
-            "purge-deps",
-            "--lockfiles",
-            "-e",
-            "node_modules,yarn.lock",
-        ]))
-        .unwrap();
+        let args =
+            Args::try_parse_from(["purge-deps", "--lockfiles", "-e", "node_modules,yarn.lock"])
+                .unwrap();
         let kinds = Config::from(args).target_set();
         assert_eq!(kinds.get(&OsString::from("node_modules")), Some(&Kind::Any));
         assert_eq!(kinds.get(&OsString::from("yarn.lock")), Some(&Kind::Any));
@@ -337,7 +288,7 @@ mod tests {
 
     #[test]
     fn lockfiles_conflicts_with_targets() {
-        let result = Args::try_parse_from(normalize_args(["purge-deps", "-t", "a", "--lockfiles"]));
+        let result = Args::try_parse_from(["purge-deps", "-t", "a", "--lockfiles"]);
         assert!(result.is_err());
     }
 
@@ -353,20 +304,19 @@ mod tests {
 
     #[test]
     fn unknown_preset_is_rejected() {
-        let result = Args::try_parse_from(normalize_args(["purge-deps", "--preset", "python"]));
+        let result = Args::try_parse_from(["purge-deps", "--preset", "python"]);
         assert!(result.is_err());
     }
 
     #[test]
     fn gitignore_invalid_value_is_rejected() {
-        let result = Args::try_parse_from(normalize_args(["purge-deps", "--gitignore", "maybe"]));
+        let result = Args::try_parse_from(["purge-deps", "--gitignore", "maybe"]);
         assert!(result.is_err());
     }
 
     #[test]
     fn preset_mobile_only_drops_js_and_frontend() {
-        let args =
-            Args::try_parse_from(normalize_args(["purge-deps", "--preset", "mobile"])).unwrap();
+        let args = Args::try_parse_from(["purge-deps", "--preset", "mobile"]).unwrap();
         let config = Config::from(args);
         assert_eq!(config.presets, vec![Preset::Mobile]);
         assert!(config.targets.contains(&".expo".to_string()));

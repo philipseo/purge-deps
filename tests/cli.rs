@@ -75,7 +75,7 @@ fn dry_run_lists_matches_without_deleting() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Would delete"));
-    assert!(stdout.contains("PRESETS"));
+    assert!(stdout.contains("Done: "), "{stdout}");
     assert!(dir.path().join("node_modules").exists());
 }
 
@@ -240,6 +240,8 @@ fn tracked_dist_is_kept_and_reported() {
     assert!(!root.join("node_modules").exists());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("tracked by git"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Done: 1 deleted, 1 skipped"), "{stdout}");
 }
 
 #[test]
@@ -289,4 +291,53 @@ fn inherited_git_dir_does_not_change_what_is_tracked() {
 
     assert!(output.status.success());
     assert!(root.join("dist").join("index.js").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_delete_continues_and_exits_1() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let locked = dir.path().join("a").join("node_modules").join("x");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("f"), "x").unwrap();
+    fs::create_dir_all(dir.path().join("b").join("node_modules")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let output = bin()
+        .args(["-p", dir.path().to_str().unwrap(), "-g", "false"])
+        .output()
+        .unwrap();
+
+    // Root can delete anything, so the failure only happens for other users.
+    if locked.exists() {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Failed to delete "), "{stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("Done: 1 deleted, 1 failed"), "{stdout}");
+    }
+    assert!(!dir.path().join("b").join("node_modules").exists());
+}
+
+#[test]
+fn paths_are_printed_without_quotes() {
+    let dir = tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+
+    let output = bin()
+        .args([
+            "-p",
+            dir.path().to_str().unwrap(),
+            "-g",
+            "false",
+            "--dry-run",
+        ])
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains('"'), "{stdout}");
+    assert!(stdout.contains("Done: 1 would be deleted"), "{stdout}");
 }
