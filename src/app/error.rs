@@ -1,18 +1,9 @@
-use std::io;
-use std::path::PathBuf;
-
-/// Recoverable failures while walking or deleting.
+/// Failures that stop a run before anything is deleted.
 ///
-/// Example: a missing start path becomes [`Error::Walk`]; a permission
-/// error on `remove_dir_all` becomes [`Error::Delete`].
+/// Example: a folder under the start path that cannot be read becomes
+/// [`Error::Walk`]. Failed deletes are reported per path instead.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("failed to walk directory: {0}")]
+    #[error("failed to walk directory, nothing was deleted: {0}")]
     Walk(String),
-    #[error("failed to delete {path}: {source}")]
-    Delete {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
 }

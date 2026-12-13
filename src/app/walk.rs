@@ -39,7 +39,7 @@ pub fn purge(config: &Config) -> Result<Report, Error> {
         let allow = match decision {
             Ok(allow) => allow,
             Err(keep) => {
-                eprintln!("Skipped {:?}: {}", candidate.path, keep.reason());
+                eprintln!("Skipped {}: {}", candidate.path.display(), keep.reason());
                 report.skipped.push(candidate.path);
                 continue;
             }
@@ -50,15 +50,24 @@ pub fn purge(config: &Config) -> Result<Report, Error> {
             } else {
                 ""
             };
+            let path = candidate.path.display();
             if candidate.is_dir {
-                println!("Would delete folder: {:?}{tracked}", candidate.path);
+                println!("Would delete folder: {path}{tracked}");
             } else {
-                println!("Would delete file: {:?}{tracked}", candidate.path);
+                println!("Would delete file: {path}{tracked}");
             }
-        } else if candidate.is_dir {
-            purge::delete_dir(&candidate.path)?;
         } else {
-            purge::delete_file(&candidate.path)?;
+            let deleted = if candidate.is_dir {
+                purge::delete_dir(&candidate.path)
+            } else {
+                purge::delete_file(&candidate.path)
+            };
+            // Keep going so one locked folder does not leave the rest behind.
+            if let Err(error) = deleted {
+                eprintln!("Failed to delete {}: {error}", candidate.path.display());
+                report.failed.push(candidate.path);
+                continue;
+            }
         }
         report.deleted.push(candidate.path);
     }

@@ -8,7 +8,6 @@ keywords = ["purge", "dependencies", "javascript", "monorepo"]
 authors = ["philipseo <hbnb7894@gmail.com>"]
 
 [dependencies]
-anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 ignore = "0.4"
 thiserror = "2"
