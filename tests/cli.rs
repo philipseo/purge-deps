@@ -85,7 +85,7 @@ fn version_matches_package_json() {
     assert!(output.status.success());
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let expected = env!("PURGE_DEPS_VERSION");
+    let expected = env!("CARGO_PKG_VERSION");
     assert!(stdout.contains(expected), "expected {expected} in {stdout}");
 
     let package_json =

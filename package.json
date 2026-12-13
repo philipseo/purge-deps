@@ -1,7 +1,6 @@
 {
   "name": "purge-deps",
-  "version": "1.2.2",
-  "packageManager": "pnpm@12.15.0",
+  "version": "2.0.0",
   "description": "Delete JavaScript dependency leftovers and frontend build caches",
   "author": "philipseo <hbnb7894@gmail.com>",
   "license": "MIT",
@@ -28,22 +27,11 @@
     "LICENSE",
     "README.md"
   ],
-  "publishConfig": {
-    "executableFiles": [
-      "./bin/linux-x64/purge-deps",
-      "./bin/linux-arm64/purge-deps",
-      "./bin/darwin-arm64/purge-deps",
-      "./bin/darwin-x64/purge-deps"
-    ]
+  "engines": {
+    "node": ">=18"
   },
   "scripts": {
     "build": "cargo build",
-    "build:release": "cargo build --release && mkdir -p ./bin && cp ./target/release/purge-deps ./bin",
-    "changeset": "changeset",
-    "version": "changeset version",
-    "release": "changeset publish"
-  },
-  "devDependencies": {
-    "@changesets/cli": "3.0.3"
+    "build:release": "cargo build --release && mkdir -p ./bin && cp ./target/release/purge-deps ./bin"
   }
 }
