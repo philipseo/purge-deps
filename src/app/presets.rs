@@ -13,13 +13,16 @@ pub enum Preset {
 /// Presets applied when `--preset` is omitted: JavaScript deps plus frontend caches.
 pub const DEFAULT_PRESETS: &[Preset] = &[Preset::Js, Preset::Frontend];
 
-const JS_RULES: &[MatchRule] = &[
-    MatchRule::ExactName("node_modules"),
-    MatchRule::ExactName("pnpm-lock.yaml"),
-    MatchRule::ExactName("yarn.lock"),
-    MatchRule::ExactName("package-lock.json"),
-    MatchRule::ExactName("bun.lock"),
-    MatchRule::ExactName("bun.lockb"),
+const JS_RULES: &[MatchRule] = &[MatchRule::ExactName("node_modules")];
+
+/// Lockfiles deleted only with `--lockfiles`. Package managers recommend
+/// keeping them, because deleting them re-resolves every dependency version.
+pub const LOCKFILES: &[&str] = &[
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "package-lock.json",
+    "bun.lock",
+    "bun.lockb",
 ];
 
 const FRONTEND_RULES: &[MatchRule] = &[
@@ -131,7 +134,7 @@ mod tests {
     fn js_includes_node_modules_not_expo() {
         let (targets, rules) = collect_rules(&[Preset::Js]);
         assert!(targets.contains(&"node_modules".to_string()));
-        assert!(targets.contains(&"bun.lock".to_string()));
+        assert!(!targets.contains(&"bun.lock".to_string()));
         assert!(!targets.contains(&".expo".to_string()));
         assert!(!targets.contains(&".next".to_string()));
         assert!(rules.is_empty());

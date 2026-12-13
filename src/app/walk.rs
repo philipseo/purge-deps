@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use ignore::{WalkBuilder, WalkState};
 use super::Report;
 use super::config::Config;
 use super::error::Error;
-use super::match_rule::{self, MatchRule};
+use super::match_rule::{self, Kind, MatchRule};
 use super::purge;
 
 /// A matched file or folder, collected before any delete happens.
@@ -73,6 +73,7 @@ fn collect_candidates(config: &Config, gitignore: &Gitignore) -> Result<Vec<Cand
     let targets = Arc::new(config.exact_name_set());
     let ignore = Arc::new(config.ignore_set());
     let path_rules = Arc::new(config.path_rules());
+    let root_is_native = start_path_is_native(&config.path);
     let gitignore = gitignore.clone();
     let found = Arc::new(Mutex::new(Vec::new()));
     let errors = Arc::new(Mutex::new(Vec::new()));
@@ -104,7 +105,15 @@ fn collect_candidates(config: &Config, gitignore: &Gitignore) -> Result<Vec<Cand
                     return WalkState::Continue;
                 }
 
-                classify_entry(&entry, &targets, &ignore, &path_rules, &gitignore, &found)
+                classify_entry(
+                    &entry,
+                    &targets,
+                    &ignore,
+                    &path_rules,
+                    root_is_native,
+                    &gitignore,
+                    &found,
+                )
             })
         });
 
@@ -119,15 +128,25 @@ fn collect_candidates(config: &Config, gitignore: &Gitignore) -> Result<Vec<Cand
         .expect("walk candidates"))
 }
 
+/// Whether the walk starts inside `android/` or `ios/`.
+///
+/// A relative start path such as `.` hides those parents, so this checks the
+/// real path. If the real path cannot be resolved, it answers `true` so that
+/// `dist` / `build` are kept rather than deleted on a guess.
+fn start_path_is_native(path: &std::path::Path) -> bool {
+    std::fs::canonicalize(path).map_or(true, |root| match_rule::is_native_project_path(&root))
+}
+
 /// Decide Skip / collect / continue for one directory entry.
 ///
 /// Example: `src` → Skip; `node_modules` → collect + Skip; `coverage/` in
 /// gitignore → Skip; other directories → Continue.
 fn classify_entry(
     entry: &ignore::DirEntry,
-    targets: &HashSet<OsString>,
+    targets: &HashMap<OsString, Kind>,
     ignore: &HashSet<OsString>,
     path_rules: &[MatchRule],
+    root_is_native: bool,
     gitignore: &Gitignore,
     found: &Mutex<Vec<Candidate>>,
 ) -> WalkState {
@@ -147,16 +166,19 @@ fn classify_entry(
         return WalkState::Skip;
     }
 
-    // Exact basename HashSet first; path-aware rules only on a miss.
-    let matched =
-        targets.contains(file_name) || path_rules.iter().any(|rule| rule.matches(entry.path()));
-    if matched {
-        if is_file || is_dir || is_symlink {
-            found.lock().expect("walk candidates").push(Candidate {
-                path: entry.path().to_path_buf(),
-                is_dir,
-            });
-        }
+    // Exact basename map first; path-aware rules (all folders) only on a miss.
+    let matched_kind = targets.get(file_name).copied().or_else(|| {
+        path_rules
+            .iter()
+            .any(|rule| rule.matches_under(entry.path(), root_is_native))
+            .then_some(Kind::Dir)
+    });
+    // A name of the wrong kind is not a target, e.g. a `build` script file.
+    if matched_kind.is_some_and(|kind| kind.accepts(is_dir, is_file, is_symlink)) {
+        found.lock().expect("walk candidates").push(Candidate {
+            path: entry.path().to_path_buf(),
+            is_dir,
+        });
         // Do not list the inside of a target directory (e.g. `node_modules/**`).
         return WalkState::Skip;
     }
@@ -371,6 +393,52 @@ mod tests {
         purge(&config).unwrap();
 
         assert!(git.exists());
+    }
+
+    #[test]
+    fn lockfiles_are_kept_unless_included() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("pnpm-lock.yaml"), "x").unwrap();
+
+        purge(&config_without_gitignore(dir.path())).unwrap();
+        assert!(dir.path().join("pnpm-lock.yaml").exists());
+
+        let mut config = config_without_gitignore(dir.path());
+        config.include_lockfiles();
+        purge(&config).unwrap();
+        assert!(!dir.path().join("pnpm-lock.yaml").exists());
+    }
+
+    #[test]
+    fn preset_names_skip_entries_of_the_wrong_kind() {
+        let dir = tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir_all(app.join("yarn.lock")).unwrap();
+        fs::write(app.join("package.json"), "{}").unwrap();
+        fs::write(app.join("build"), "#!/bin/sh").unwrap();
+        fs::write(app.join("node_modules"), "not a folder").unwrap();
+
+        let mut config = config_without_gitignore(dir.path());
+        config.include_lockfiles();
+        let report = purge(&config).unwrap();
+
+        assert!(report.deleted.is_empty(), "{:?}", report.deleted);
+        assert!(app.join("yarn.lock").is_dir());
+        assert!(app.join("build").is_file());
+        assert!(app.join("node_modules").is_file());
+    }
+
+    #[test]
+    fn start_path_is_native_checks_the_real_path_and_keeps_builds_when_unsure() {
+        let dir = tempdir().unwrap();
+        let web = dir.path().join("web");
+        let android_app = dir.path().join("android").join("app");
+        fs::create_dir_all(&web).unwrap();
+        fs::create_dir_all(&android_app).unwrap();
+
+        assert!(!start_path_is_native(&web));
+        assert!(start_path_is_native(&android_app));
+        assert!(start_path_is_native(&dir.path().join("missing")));
     }
 
     #[cfg(unix)]

@@ -157,3 +157,44 @@ fn gitignore_invalid_value_fails() {
         .expect("run --gitignore maybe");
     assert!(!output.status.success());
 }
+
+#[test]
+fn starting_inside_android_keeps_native_build() {
+    let dir = tempdir().unwrap();
+    let android = dir.path().join("android");
+    let build = android.join("app").join("build");
+    fs::create_dir_all(&build).unwrap();
+    fs::write(android.join("app").join("package.json"), "{}").unwrap();
+
+    let output = bin()
+        .current_dir(&android)
+        .args(["-g", "false"])
+        .output()
+        .expect("run inside android");
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(build.exists());
+}
+
+#[test]
+fn lockfiles_are_deleted_only_with_the_flag() {
+    let dir = tempdir().unwrap();
+    let lockfile = dir.path().join("pnpm-lock.yaml");
+    fs::write(&lockfile, "x").unwrap();
+    let path = dir.path().to_str().unwrap();
+
+    let output = bin().args(["-p", path, "-g", "false"]).output().unwrap();
+    assert!(output.status.success());
+    assert!(lockfile.exists());
+
+    let output = bin()
+        .args(["-p", path, "-g", "false", "--lockfiles"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!lockfile.exists());
+}

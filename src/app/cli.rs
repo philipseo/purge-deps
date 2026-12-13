@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::env;
 use std::path::PathBuf;
 
 use clap::Parser;
 
 use super::config::{Config, parse_list};
+use super::match_rule::Kind;
 use super::presets::Preset;
 
 /// Flag names accepted without `--` (`path` → `--path`).
@@ -27,7 +29,7 @@ const BARE_FLAGS: &[&str] = &[
     about = "Delete JavaScript dependency leftovers and frontend build caches",
     long_about = None,
     override_usage = "purge-deps [OPTIONS]",
-    after_help = "Presets: js (lockfiles + node_modules), frontend (Next/Nuxt/Vite caches, .turbo, JS-package dist/build), mobile (Expo/RN leftovers; opt-in).\nDefault: js,frontend. .git is never deleted."
+    after_help = "Presets: js (node_modules), frontend (Next/Nuxt/Vite caches, .turbo, JS-package dist/build), mobile (Expo/RN leftovers; opt-in).\nDefault: js,frontend. Lockfiles are kept unless --lockfiles. .git is never deleted."
 )]
 pub struct Args {
     /// Specify the path to delete files and folders
@@ -61,19 +63,25 @@ pub struct Args {
     )]
     pub extends: Option<String>,
 
-    /// Add folders to the default ignore list (comma-separated)
+    /// Also delete lockfiles (pnpm-lock.yaml, yarn.lock, package-lock.json, bun.lock, bun.lockb)
+    #[arg(long = "lockfiles", conflicts_with = "targets")]
+    pub lockfiles: bool,
+
+    /// Add folder names to the default ignore list (comma-separated)
     #[arg(
         short = 'i',
         long = "ignore",
         value_name = "FOLDERS",
+        value_parser = parse_folder_names,
         conflicts_with = "replace_ignore"
     )]
     pub ignore: Option<String>,
 
-    /// Replace the ignore list entirely (comma-separated)
+    /// Replace the ignore list entirely (comma-separated folder names)
     #[arg(
         long = "replace-ignore",
         value_name = "FOLDERS",
+        value_parser = parse_folder_names,
         conflicts_with = "ignore"
     )]
     pub replace_ignore: Option<String>,
@@ -94,6 +102,22 @@ pub struct Args {
     /// List matches without deleting them
     #[arg(long = "dry-run")]
     pub dry_run: bool,
+}
+
+/// Accept folder names only. Ignore entries match basenames, so a path such as
+/// `vendor/` would silently match nothing.
+///
+/// Example: `vendor,docs` is accepted; `./vendor` and `vendor\` are rejected.
+fn parse_folder_names(value: &str) -> Result<String, String> {
+    match parse_list(value)
+        .iter()
+        .find(|name| name.contains(['/', '\\']))
+    {
+        Some(name) => Err(format!(
+            "'{name}' is a path. Use folder names only, e.g. 'vendor'"
+        )),
+        None => Ok(value.to_string()),
+    }
 }
 
 /// Map bare flag names (`path`, `-gi`) to clap long options.
@@ -130,7 +154,7 @@ pub fn parse() -> Args {
 impl From<Args> for Config {
     /// Build a [`Config`] from parsed CLI flags.
     ///
-    /// Example: `--preset js` keeps lockfiles only; `-i vendor` extends ignore;
+    /// Example: `--preset js` deletes `node_modules` only; `-i vendor` extends ignore;
     /// `-t foo` replaces presets entirely.
     fn from(args: Args) -> Self {
         let mut config = Config {
@@ -141,6 +165,7 @@ impl From<Args> for Config {
             dry_run: args.dry_run,
             presets: Vec::new(),
             extra_rules: Vec::new(),
+            kinds: HashMap::new(),
         };
 
         if let Some(targets) = args.targets {
@@ -148,11 +173,16 @@ impl From<Args> for Config {
             config.targets = parse_list(&targets);
         } else {
             config.apply_presets(&args.presets);
+            if args.lockfiles {
+                config.include_lockfiles();
+            }
             if let Some(extends) = args.extends {
                 for name in parse_list(&extends) {
                     if !config.targets.contains(&name) {
-                        config.targets.push(name);
+                        config.targets.push(name.clone());
                     }
+                    // A name given with `-e` matches files and folders, like `-t`.
+                    config.kinds.insert(name, Kind::Any);
                 }
             }
         }
@@ -171,6 +201,7 @@ impl From<Args> for Config {
 mod tests {
     use super::*;
     use clap::Parser;
+    use std::ffi::OsString;
 
     #[test]
     fn normalize_dashless_and_gi() {
@@ -266,6 +297,57 @@ mod tests {
         let config = Config::from(args);
         assert!(config.targets.contains(&".expo".to_string()));
         assert!(config.targets.contains(&".next".to_string()));
+    }
+
+    #[test]
+    fn lockfiles_flag_adds_lockfiles() {
+        let args = Args::try_parse_from(normalize_args(["purge-deps"])).unwrap();
+        assert!(
+            !Config::from(args)
+                .targets
+                .contains(&"pnpm-lock.yaml".to_string())
+        );
+
+        let args = Args::try_parse_from(normalize_args(["purge-deps", "--lockfiles"])).unwrap();
+        assert!(
+            Config::from(args)
+                .targets
+                .contains(&"pnpm-lock.yaml".to_string())
+        );
+    }
+
+    #[test]
+    fn extends_matches_any_kind_even_for_preset_names() {
+        let args = Args::try_parse_from(normalize_args([
+            "purge-deps",
+            "--lockfiles",
+            "-e",
+            "node_modules,yarn.lock",
+        ]))
+        .unwrap();
+        let kinds = Config::from(args).target_set();
+        assert_eq!(kinds.get(&OsString::from("node_modules")), Some(&Kind::Any));
+        assert_eq!(kinds.get(&OsString::from("yarn.lock")), Some(&Kind::Any));
+        assert_eq!(
+            kinds.get(&OsString::from("pnpm-lock.yaml")),
+            Some(&Kind::File)
+        );
+    }
+
+    #[test]
+    fn lockfiles_conflicts_with_targets() {
+        let result = Args::try_parse_from(normalize_args(["purge-deps", "-t", "a", "--lockfiles"]));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn ignore_rejects_paths() {
+        for value in ["vendor/", "./vendor", "vendor\\", "docs,a/b"] {
+            for flag in ["-i", "--replace-ignore"] {
+                let result = Args::try_parse_from(["purge-deps", flag, value]);
+                assert!(result.is_err(), "{flag} {value}");
+            }
+        }
     }
 
     #[test]
