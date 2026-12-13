@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -212,7 +212,7 @@ fn real_parent(path: &Path) -> Option<PathBuf> {
 }
 
 /// Pathspec that matches the path and everything under it. `icase` only
-/// folds ASCII letters; other spellings are left to [`same_file_in_index`].
+/// folds ASCII letters; other spellings are left to [`IndexIds::holds`].
 ///
 /// Example: `pkg/dist` becomes `:(literal,icase)pkg/dist`.
 fn pathspec(relative: &Path) -> OsString {
@@ -236,7 +236,7 @@ fn pathspec(relative: &Path) -> OsString {
 /// usual case; a batch with tracked files is asked again entry by entry.
 fn tracked_in(root: &Path, entries: &[Entry]) -> Vec<(usize, Option<bool>)> {
     let mut answers = Vec::with_capacity(entries.len());
-    let mut non_ascii_index: Option<Option<Vec<PathBuf>>> = None;
+    let mut index: Option<Option<IndexIds>> = None;
     for batch in entries.chunks(PATHSPECS_PER_CALL) {
         let specs: Vec<OsString> = batch
             .iter()
@@ -248,13 +248,14 @@ fn tracked_in(root: &Path, entries: &[Entry]) -> Vec<(usize, Option<bool>)> {
                 Some(Some(_)) => ls_files(root, [spec]).map(|listed| listed.is_some()),
                 other => other.as_ref().map(Option::is_some),
             };
-            // A non-ASCII name may be spelled differently in the index (NFC or
-            // NFD, `É` or `é`), so ask the filesystem whether they are the same.
-            if tracked == Some(false) && !is_ascii(&entry.relative) {
-                let index_paths = non_ascii_index.get_or_insert_with(|| non_ascii_paths(root));
-                tracked = index_paths
-                    .as_ref()
-                    .map(|paths| same_file_in_index(root, &entry.real, paths));
+            // `icase` folds ASCII letters only. A name the index spells another
+            // way (NFC or NFD, `É` or `é`, Kelvin sign `K`) is found by asking
+            // the filesystem whether both spellings open the same file.
+            if tracked == Some(false) {
+                let index = index.get_or_insert_with(|| IndexIds::load(root));
+                tracked = index
+                    .as_mut()
+                    .map(|index| index.holds(root, &entry.relative, &entry.real));
             }
             answers.push((entry.index, tracked));
         }
@@ -266,16 +267,66 @@ fn is_ascii(path: &Path) -> bool {
     path.to_str().is_some_and(str::is_ascii)
 }
 
-/// Index entries whose path has non-ASCII bytes. `None` if git failed.
-fn non_ascii_paths(root: &Path) -> Option<Vec<PathBuf>> {
-    let listed = ls_files(root, std::iter::empty::<&OsString>())?.unwrap_or_default();
-    Some(
-        listed
+/// Index entries of one repository, with file IDs looked up once per prefix.
+struct IndexIds {
+    paths: Vec<PathBuf>,
+    has_non_ascii: bool,
+    /// Distinct prefixes per (depth, ASCII entries included).
+    prefixes: HashMap<(usize, bool), Vec<PathBuf>>,
+    ids: HashMap<PathBuf, Option<FileId>>,
+}
+
+impl IndexIds {
+    /// `None` if git failed.
+    fn load(root: &Path) -> Option<Self> {
+        let listed = ls_files(root, std::iter::empty::<&OsString>())?.unwrap_or_default();
+        let paths: Vec<PathBuf> = listed
             .split(|byte| *byte == 0)
-            .filter(|name| !name.is_empty() && !name.is_ascii())
+            .filter(|name| !name.is_empty())
             .map(path_from_bytes)
-            .collect(),
-    )
+            .collect();
+        let has_non_ascii = paths.iter().any(|path| !is_ascii(path));
+        Some(Self {
+            paths,
+            has_non_ascii,
+            prefixes: HashMap::new(),
+            ids: HashMap::new(),
+        })
+    }
+
+    /// Whether some index entry, or a folder above it, is the same file as `real`.
+    ///
+    /// An ASCII candidate can only differ from an ASCII entry by case, which
+    /// the pathspec already covers, so only non-ASCII entries are compared.
+    fn holds(&mut self, root: &Path, relative: &Path, real: &Path) -> bool {
+        let with_ascii = !is_ascii(relative);
+        if !with_ascii && !self.has_non_ascii {
+            return false;
+        }
+        let Some(target) = file_id(real) else {
+            return false;
+        };
+        let depth = relative.components().count();
+        let paths = &self.paths;
+        let prefixes = self.prefixes.entry((depth, with_ascii)).or_insert_with(|| {
+            let mut prefixes: Vec<PathBuf> = paths
+                .iter()
+                .filter(|path| with_ascii || !is_ascii(path))
+                .filter(|path| path.components().count() >= depth)
+                .map(|path| path.components().take(depth).collect())
+                .collect();
+            prefixes.sort();
+            prefixes.dedup();
+            prefixes
+        });
+        prefixes.iter().any(|prefix| {
+            let id = self
+                .ids
+                .entry(prefix.clone())
+                .or_insert_with(|| file_id(&root.join(prefix)));
+            id.as_ref() == Some(&target)
+        })
+    }
 }
 
 #[cfg(unix)]
@@ -289,28 +340,21 @@ fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// Whether an index entry, or a folder above it, is the same file as `real`.
-fn same_file_in_index(root: &Path, real: &Path, index_paths: &[PathBuf]) -> bool {
-    let Some(target) = file_id(real) else {
-        return false;
-    };
-    index_paths.iter().any(|relative| {
-        root.join(relative)
-            .ancestors()
-            .take_while(|path| *path != root)
-            .any(|path| file_id(path).as_ref() == Some(&target))
-    })
-}
+#[cfg(unix)]
+type FileId = (u64, u64);
+
+#[cfg(not(unix))]
+type FileId = PathBuf;
 
 #[cfg(unix)]
-fn file_id(path: &Path) -> Option<(u64, u64)> {
+fn file_id(path: &Path) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
     let metadata = path.symlink_metadata().ok()?;
     Some((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
-fn file_id(path: &Path) -> Option<PathBuf> {
+fn file_id(path: &Path) -> Option<FileId> {
     std::fs::canonicalize(path).ok()
 }
 
@@ -523,11 +567,12 @@ mod tests {
         fs::create_dir_all(&locked).unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
 
-        let result = check_one(&dir.path().join("node_modules"), true, false);
-
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         // Root can read anything, so the folder is only unreadable for other users.
-        if fs::read_dir(&locked).is_err() || result != Ok(Allow::Untracked) {
+        let unreadable = fs::read_dir(&locked).is_err();
+        let result = check_one(&dir.path().join("node_modules"), true, false);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+        if unreadable {
             assert_eq!(result, Err(Keep::Unreadable));
         }
     }
@@ -564,6 +609,25 @@ mod tests {
         );
         let lower = root.join("\u{e9}cole").join("dist");
         assert_eq!(check_one(&lower, true, false), Err(Keep::Tracked));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ascii_and_non_ascii_spellings_of_one_folder_match() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        // The Kelvin sign folds to `k`, so APFS opens the folder for `Kilo`,
+        // and `git add Kilo/...` stores the ASCII spelling.
+        let kelvin = root.join("\u{212a}ilo");
+        fs::create_dir_all(kelvin.join("dist")).unwrap();
+        fs::write(kelvin.join("dist").join("i.js"), "x").unwrap();
+        git(root, &["add", "Kilo/dist/i.js"]);
+
+        assert_eq!(
+            check_one(&kelvin.join("dist"), true, false),
+            Err(Keep::Tracked)
+        );
     }
 
     #[cfg(target_os = "macos")]
