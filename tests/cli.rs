@@ -240,6 +240,8 @@ fn tracked_dist_is_kept_and_reported() {
     assert!(!root.join("node_modules").exists());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("tracked by git"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Done: 1 deleted, 1 skipped"), "{stdout}");
 }
 
 #[test]
@@ -306,10 +308,10 @@ fn failed_delete_continues_and_exits_1() {
         .args(["-p", dir.path().to_str().unwrap(), "-g", "false"])
         .output()
         .unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 
     // Root can delete anything, so the failure only happens for other users.
     if locked.exists() {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(output.status.code(), Some(1));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("Failed to delete "), "{stderr}");

@@ -14,6 +14,22 @@ mod walk;
 pub use config::Config;
 pub use error::Error;
 
+/// Path as plain text for one output line, with control characters escaped
+/// so a file name cannot start a new line.
+///
+/// Example: `a\nb/node_modules` prints as `a\\nb/node_modules`.
+pub(crate) fn show(path: &std::path::Path) -> String {
+    let mut shown = String::new();
+    for c in path.display().to_string().chars() {
+        if c.is_control() {
+            shown.extend(c.escape_default());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 /// Paths that were deleted (or would be deleted in dry-run) during a run.
 ///
 /// Example: after removing `./app/node_modules`, `deleted` contains that path.
@@ -64,6 +80,12 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use tempfile::tempdir;
+
+    #[test]
+    fn show_escapes_control_characters_only() {
+        let path = Path::new("caf\u{e9}/a\nDone: 0 deleted/node_modules");
+        assert_eq!(show(path), "caf\u{e9}/a\\nDone: 0 deleted/node_modules");
+    }
 
     fn config_without_gitignore(path: &Path) -> Config {
         let mut config = Config::new(path);

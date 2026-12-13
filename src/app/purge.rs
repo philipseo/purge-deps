@@ -6,7 +6,7 @@ use std::path::Path;
 /// Example: `package-lock.json` → `Deleting file: package-lock.json`.
 /// Dry-run never calls this; walk prints `Would delete file` instead.
 pub fn delete_file(path: &Path) -> io::Result<()> {
-    println!("Deleting file: {}", path.display());
+    println!("Deleting file: {}", super::show(path));
     std::fs::remove_file(path)
 }
 
@@ -14,6 +14,6 @@ pub fn delete_file(path: &Path) -> io::Result<()> {
 ///
 /// Example: `node_modules/` → `Deleting folder: node_modules`.
 pub fn delete_dir(path: &Path) -> io::Result<()> {
-    println!("Deleting folder: {}", path.display());
+    println!("Deleting folder: {}", super::show(path));
     std::fs::remove_dir_all(path)
 }

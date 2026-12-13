@@ -38,7 +38,7 @@ Matched paths that a git repository above them tracks are kept and reported: a `
     --dry-run                      List matches without deleting them
 ```
 
-If a folder under the search path cannot be read, nothing is deleted and the command exits with status 1. If a delete fails, the rest are still deleted, the failure is printed as `Failed to delete <path>: <reason>`, and the command exits with status 1. The last line counts what happened, e.g. `Done: 12 deleted, 1 skipped, 1 failed`.
+If a folder under the search path cannot be read, nothing is deleted and the command exits with status 1. A matched folder with something unreadable inside is skipped instead, since it might hide a `.git`. If a delete fails, the rest are still deleted, the failure is printed as `Failed to delete <path>: <reason>`, and the command exits with status 1; the failed folder may be partly deleted. A run that gets past the search ends with a count, e.g. `Done: 12 deleted, 1 skipped, 1 failed`.
 
 `-t` and `-e` cannot be combined. `-t` and `--lockfiles` cannot be combined. `-i` and `--replace-ignore` cannot be combined.
 
