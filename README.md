@@ -25,15 +25,15 @@ Matched paths that a git repository above them tracks are kept and reported: a `
 
 ## Upgrading from 1.x
 
-2.0.0 changes what is deleted by default and how the command is called:
+2.0.0 changes what is deleted by default and how the command is called. `npx purge-deps` picks up 2.0.0 automatically; use `npx purge-deps@1` to stay on 1.x. Node.js 18 or newer is required.
 
-- Lockfiles are kept. The `js` preset no longer deletes `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`. Pass `--lockfiles` to delete them as before.
+- Lockfiles are kept. The `js` preset no longer deletes `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`. Pass `--lockfiles` to delete them as before; it only deletes files, and it is the only way to delete lockfiles that git tracks.
 - Paths that git tracks are kept and reported as `Skipped`, e.g. a committed `dist` folder. Folders that hold a `.git` at any depth are kept too.
 - Preset names only match folders, so a `build` script file is left alone. `dist` and `build` under `android/` or `ios/` are kept even when you run from inside those folders.
 - `-i` and `--replace-ignore` reject paths such as `./vendor` or `vendor/`.
 - Flag names without dashes (`path .`) and `-gi` are no longer accepted. Use `--path` / `-p` and `-g` / `--gi` / `--gitignore`.
-- A failed delete no longer stops the run. Each failure is printed as `Failed to delete <path>: <reason>` and the command exits with status 1.
-- Output changed: the six setting lines at start are gone, a `Done: …` line ends the run, paths are printed without quotes, and `Deleting` lines can come in any order because up to four matches are deleted at once.
+- A failed delete no longer stops the run. Each failure is printed as `Failed to delete <path>: <reason>` after all deletes finish, and the command exits with status 1.
+- Output changed: the six setting lines at start are gone, a `Done: …` line ends the run, paths are printed without quotes (control characters in names stay escaped), and `Deleting` lines can come in any order because up to four matches are deleted at once.
 
 ## Options
 

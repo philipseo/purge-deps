@@ -10,13 +10,17 @@ const SUPPORTED = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "wi
 
 const platform = `${process.platform}-${process.arch}`;
 const file = process.platform === "win32" ? "purge-deps.exe" : "purge-deps";
-// `pnpm build:release`가 만든 로컬 실행 파일은 플랫폼 폴더가 없을 때만 쓴다
+// `npm run build:release`가 만든 로컬 실행 파일은 플랫폼 폴더가 없을 때만 쓴다
 const binary = [path.join(__dirname, platform, file), path.join(__dirname, file)].find((candidate) =>
   fs.existsSync(candidate)
 );
 
 if (!binary) {
-  console.error(`purge-deps: ${platform} is not supported. Supported: ${SUPPORTED.join(", ")}`);
+  if (SUPPORTED.includes(platform)) {
+    console.error(`purge-deps: no binary for ${platform}. Run \`npm run build:release\` in a source checkout.`);
+  } else {
+    console.error(`purge-deps: ${platform} is not supported. Supported: ${SUPPORTED.join(", ")}`);
+  }
   process.exit(1);
 }
 

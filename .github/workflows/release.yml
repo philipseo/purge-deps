@@ -51,12 +51,14 @@ jobs:
         dir=$(mktemp -d)
         mkdir -p "$dir/node_modules/pkg"
         echo keep > "$dir/keep.txt"
+        echo lock > "$dir/pnpm-lock.yaml"
         out=$("$BIN" --path "$dir" -g false --dry-run)
-        grep -q "Would delete folder: .*node_modules" <<< "$out"
+        grep -qx "Done: 1 would be deleted" <<< "$out"
         test -d "$dir/node_modules"
         "$BIN" --path "$dir" -g false
         test ! -e "$dir/node_modules"
         test -f "$dir/keep.txt"
+        test -f "$dir/pnpm-lock.yaml"
   publish:
     needs: build
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
@@ -132,6 +134,37 @@ jobs:
           out=$(npx -y "$PACKAGE@$VERSION" --version)
           echo "$out"
           grep -qwF -- "$VERSION" <<< "$out"
+
+      - name: Check provenance
+        shell: bash
+        env:
+          TARBALL: ${{ runner.temp }}/package/${{ needs.build.outputs.tarball }}
+          VERSION: ${{ needs.build.outputs.version }}
+          REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+        # 같은 gitHead로 이미 게시된 버전은 게시 단계가 건너뛰므로, 게시본이 이 실행에서 만든 것인지 여기서 본다
+        run: |
+          head=$(npm view "$PACKAGE@$VERSION" gitHead)
+          [ "$head" = "$GITHUB_SHA" ] || { echo "::error::gitHead $head is not $GITHUB_SHA"; exit 1; }
+          curl -fsSL "https://registry.npmjs.org/-/npm/v1/attestations/$PACKAGE@$VERSION" > attestations.json
+          SHA512=$(openssl dgst -sha512 "$TARBALL" | awk '{print $NF}') node - attestations.json <<'EOF'
+          const fs = require("node:fs");
+          const { attestations } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const slsa = attestations.find((a) => a.predicateType === "https://slsa.dev/provenance/v1");
+          if (!slsa) throw new Error("no SLSA provenance");
+          const statement = JSON.parse(Buffer.from(slsa.bundle.dsseEnvelope.payload, "base64"));
+          const { workflow } = statement.predicate.buildDefinition.externalParameters;
+          const commit = statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit;
+          const checks = [
+            ["repository", workflow.repository, process.env.REPOSITORY],
+            ["workflow", workflow.path, ".github/workflows/release.yml"],
+            ["commit", commit, process.env.GITHUB_SHA],
+            ["tarball", statement.subject[0].digest.sha512, process.env.SHA512],
+          ];
+          for (const [name, actual, expected] of checks) {
+            console.log(`${name}: ${actual}`);
+            if (actual !== expected) throw new Error(`${name} is ${actual}, expected ${expected}`);
+          }
+          EOF
 
   announce:
     needs: [build, verify]
