@@ -6,6 +6,8 @@ description = "Delete JavaScript dependency leftovers and frontend build caches"
 license = "MIT"
 keywords = ["purge", "dependencies", "javascript", "monorepo"]
 authors = ["philipseo <hbnb7894@gmail.com>"]
+repository = "https://github.com/philipseo/purge-deps"
+publish = false
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -14,3 +16,8 @@ thiserror = "2"
 
 [dev-dependencies]
 tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"
