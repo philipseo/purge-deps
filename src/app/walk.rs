@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::{WalkBuilder, WalkState};
 
+use super::Report;
 use super::config::Config;
 use super::error::Error;
 use super::match_rule::{self, MatchRule};
 use super::purge;
-use super::Report;
 
 /// A matched file or folder, collected before any delete happens.
 struct Candidate {
@@ -241,10 +241,12 @@ mod tests {
         assert!(coverage.exists());
         assert!(dir.path().join("debug.log").exists());
         assert!(!node_modules.exists());
-        assert!(report
-            .deleted
-            .iter()
-            .any(|path| path.file_name() == Some(std::ffi::OsStr::new("node_modules"))));
+        assert!(
+            report
+                .deleted
+                .iter()
+                .any(|path| path.file_name() == Some(std::ffi::OsStr::new("node_modules")))
+        );
     }
 
     #[test]
@@ -265,12 +267,16 @@ mod tests {
         ];
         prune_children(&mut candidates);
         assert_eq!(candidates.len(), 2);
-        assert!(candidates
-            .iter()
-            .any(|c| c.path == Path::new("/app/node_modules")));
-        assert!(candidates
-            .iter()
-            .any(|c| c.path == Path::new("/app/package-lock.json")));
+        assert!(
+            candidates
+                .iter()
+                .any(|c| c.path == Path::new("/app/node_modules"))
+        );
+        assert!(
+            candidates
+                .iter()
+                .any(|c| c.path == Path::new("/app/package-lock.json"))
+        );
     }
 
     #[test]

@@ -6,4 +6,4 @@ mod app;
 
 pub use app::cli;
 pub use app::presets::Preset;
-pub use app::{run, Config, Error, Report};
+pub use app::{Config, Error, Report, run};

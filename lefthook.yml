@@ -1,0 +1,6 @@
+remotes:
+  - git_url: https://github.com/philipseo/toolkit
+    ref: "@philipseo/lefthook-config@0.1.0"
+    configs:
+      - packages/lefthook-config/rustfmt-2024.yml
+      - packages/lefthook-config/gitleaks.yml

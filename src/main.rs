@@ -1,5 +1,5 @@
 use anyhow::Context;
-use purge_deps::{cli, run, Config};
+use purge_deps::{Config, cli, run};
 
 /// Binary entry: parse argv, then run the library.
 ///

@@ -1,7 +1,7 @@
 [package]
 name = "purge-deps"
 version = "0.0.0"
-edition = "2021"
+edition = "2024"
 description = "Delete JavaScript dependency leftovers and frontend build caches"
 license = "MIT"
 keywords = ["purge", "dependencies", "javascript", "monorepo"]
