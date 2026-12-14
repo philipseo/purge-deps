@@ -13,7 +13,7 @@ use super::presets::Preset;
 #[derive(Debug, Parser)]
 #[command(
     name = "purge-deps",
-    version = env!("PURGE_DEPS_VERSION"),
+    version = env!("CARGO_PKG_VERSION"),
     about = "Delete JavaScript dependency leftovers and frontend build caches",
     long_about = None,
     override_usage = "purge-deps [OPTIONS]",

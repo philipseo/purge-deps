@@ -2,167 +2,185 @@ name: Release
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/**"
+      - "Cargo.*"
+      - "package.json"
+      - "bin/purge-deps.js"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/release.yml"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'workflow_dispatch' && 'release' || format('release-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE: "purge-deps"
 
 jobs:
-  build:
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            asset: linux-x64
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            asset: linux-arm64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset: darwin-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset: darwin-x64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: win32-x64
-    runs-on: ${{ matrix.os }}
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
-          package-manager-cache: false
+          persist-credentials: false
 
-      - run: pnpm install --frozen-lockfile
-
-      - name: Require pending changeset
+      - name: Check versions match
         shell: bash
         run: |
-          shopt -s nullglob
-          pending=()
-          for file in .changeset/*.md; do
-            [[ "$(basename "$file")" == "README.md" ]] && continue
-            pending+=("$file")
-          done
-          if [ ${#pending[@]} -eq 0 ]; then
-            echo "No pending changesets. Add one with: pnpm changeset"
-            exit 1
-          fi
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          npm_version=$(node -p 'require("./package.json").version')
+          echo "Cargo.toml $cargo_version, package.json $npm_version"
+          [ "$cargo_version" = "$npm_version" ] || { echo "::error::Cargo.toml and package.json versions differ"; exit 1; }
 
-      # package.json version is compiled into --version by build.rs
-      - run: pnpm run version
-        shell: bash
-
-      - name: Install Rust target
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        # rust-toolchain.toml의 버전이 cargo를 처음 부를 때 설치되므로, 대상은 그 버전에 붙인다
-        run: |
-          cargo --version
-          rustup target add "$TARGET"
-
-      - run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Upload binary
-        shell: bash
-        run: |
-          mkdir -p "out/${{ matrix.asset }}"
-          name=purge-deps
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            name=purge-deps.exe
-          fi
-          cp "target/${{ matrix.target }}/release/${name}" "out/${{ matrix.asset }}/${name}"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: binary-${{ matrix.asset }}
-          path: out
-
+  build:
+    needs: prepare
+    permissions:
+      contents: read
+    uses: philipseo/actions/.github/workflows/reusable-rust-npm-package.yml@42e9f9aa26ee330fbec201170e079e618d4e00ed # v0.5.0
+    with:
+      name: purge-deps
+      smoke: |
+        dir=$(mktemp -d)
+        mkdir -p "$dir/node_modules/pkg"
+        echo keep > "$dir/keep.txt"
+        echo lock > "$dir/pnpm-lock.yaml"
+        out=$("$BIN" --path "$dir" -g false --dry-run)
+        grep -qx "Done: 1 would be deleted" <<< "$out"
+        test -d "$dir/node_modules"
+        "$BIN" --path "$dir" -g false
+        test ! -e "$dir/node_modules"
+        test -f "$dir/keep.txt"
+        test -f "$dir/pnpm-lock.yaml"
   publish:
     needs: build
-    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment: npm
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - name: Download package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          fetch-depth: 0
+          name: ${{ needs.build.outputs.artifact-name }}
+          path: ${{ runner.temp }}/package
 
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
+      - name: Publish
+        uses: philipseo/actions/actions/npm-publish@42e9f9aa26ee330fbec201170e079e618d4e00ed # v0.5.0
         with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
+          tarball: ${{ runner.temp }}/package/${{ needs.build.outputs.tarball }}
 
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run version
-
-      - name: Commit version
+  tag:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json .changeset
-          git commit -m "Version packages"
-          # rebase before publish so the tag changeset creates stays reachable
-          git pull --rebase origin "${GITHUB_REF_NAME}"
+          if ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2> err.txt); then
+            read -r type sha <<< "$ref"
+            if [ "$type" = tag ]; then sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha); fi
+            [ "$sha" = "$GITHUB_SHA" ] || { echo "::error::$TAG points to $sha, not $GITHUB_SHA"; exit 1; }
+            echo "$TAG already points to $GITHUB_SHA"
+          elif grep -q 'HTTP 404' err.txt; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" > /dev/null
+            echo "created $TAG at $GITHUB_SHA"
+          else
+            cat err.txt; exit 1
+          fi
 
-      - uses: actions/download-artifact@v8
+  verify:
+    needs: [build, tag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: binary-*
-          path: bin
-          merge-multiple: true
+          name: ${{ needs.build.outputs.artifact-name }}
+          path: ${{ runner.temp }}/package
 
-      - run: find bin -type f ! -name '*.exe' ! -name '*.js' -exec chmod +x {} +
-
-      - name: Verify platform binaries
+      - name: Compare with the registry
+        shell: bash
+        env:
+          TARBALL: ${{ runner.temp }}/package/${{ needs.build.outputs.tarball }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          for f in \
-            bin/linux-x64/purge-deps \
-            bin/linux-arm64/purge-deps \
-            bin/darwin-arm64/purge-deps \
-            bin/darwin-x64/purge-deps \
-            bin/win32-x64/purge-deps.exe \
-            bin/purge-deps.js
-          do
-            test -e "$f" || { echo "missing $f"; ls -R bin; exit 1; }
+          expected="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 -w0)"
+          # 게시 직후에는 레지스트리 조회에 새 버전이 늦게 보일 수 있다
+          for _ in $(seq 10); do
+            actual=$(npm view "$PACKAGE@$VERSION" dist.integrity 2> /dev/null) && [ -n "$actual" ] && break
+            sleep 15
           done
-          # each build job versions independently, so confirm they agree
-          version=$(npm pkg get version | tr -d '"')
-          bin/linux-x64/purge-deps --version | grep -qwF "$version" || {
-            echo "binary version mismatch: expected $version, got $(bin/linux-x64/purge-deps --version)"
-            exit 1
+          echo "tested   $expected"
+          echo "registry ${actual:-none}"
+          [ "$actual" = "$expected" ] || { echo "::error::the registry tarball differs from the tested one"; exit 1; }
+          out=$(npx -y "$PACKAGE@$VERSION" --version)
+          echo "$out"
+          grep -qwF -- "$VERSION" <<< "$out"
+
+      - name: Check provenance
+        shell: bash
+        env:
+          TARBALL: ${{ runner.temp }}/package/${{ needs.build.outputs.tarball }}
+          VERSION: ${{ needs.build.outputs.version }}
+          REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+        # 같은 gitHead로 이미 게시된 버전은 게시 단계가 건너뛰므로, 게시본이 이 저장소의 release workflow가 이 커밋으로 만든 것인지 여기서 본다
+        run: |
+          head=$(npm view "$PACKAGE@$VERSION" gitHead)
+          [ "$head" = "$GITHUB_SHA" ] || { echo "::error::gitHead $head is not $GITHUB_SHA"; exit 1; }
+          curl -fsSL "https://registry.npmjs.org/-/npm/v1/attestations/$PACKAGE@$VERSION" > attestations.json
+          SHA512=$(openssl dgst -sha512 "$TARBALL" | awk '{print $NF}') node - attestations.json <<'EOF'
+          const fs = require("node:fs");
+          const { attestations } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const slsa = attestations.find((a) => a.predicateType === "https://slsa.dev/provenance/v1");
+          if (!slsa) throw new Error("no SLSA provenance");
+          const statement = JSON.parse(Buffer.from(slsa.bundle.dsseEnvelope.payload, "base64"));
+          const { workflow } = statement.predicate.buildDefinition.externalParameters;
+          const commit = statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit;
+          const checks = [
+            ["repository", workflow.repository, process.env.REPOSITORY],
+            ["workflow", workflow.path, ".github/workflows/release.yml"],
+            ["commit", commit, process.env.GITHUB_SHA],
+            ["tarball", statement.subject[0].digest.sha512, process.env.SHA512],
+          ];
+          for (const [name, actual, expected] of checks) {
+            console.log(`${name}: ${actual}`);
+            if (actual !== expected) throw new Error(`${name} is ${actual}, expected ${expected}`);
           }
+          EOF
 
-      - name: Verify tarball
+  announce:
+    needs: [build, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
         run: |
-          # pnpm strips the executable bit from anything outside the bin field,
-          # so assert publishConfig.executableFiles actually took effect
-          pnpm pack --pack-destination /tmp >/dev/null
-          tar -tvzf /tmp/purge-deps-*.tgz > /tmp/tarball.txt
-          cat /tmp/tarball.txt
-          for f in \
-            linux-x64/purge-deps \
-            linux-arm64/purge-deps \
-            darwin-arm64/purge-deps \
-            darwin-x64/purge-deps
-          do
-            grep -q "^-rwx.*package/bin/${f}$" /tmp/tarball.txt || {
-              echo "not executable in tarball: bin/${f}"
-              exit 1
-            }
-          done
-
-      - run: pnpm release
-
-      - run: git push --follow-tags
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release $TAG exists"
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+          fi
