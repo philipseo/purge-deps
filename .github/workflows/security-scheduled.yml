@@ -16,3 +16,7 @@ jobs:
       contents: read
       issues: write
     uses: philipseo/actions/.github/workflows/reusable-security-scan-scheduled.yml@130e441f82cdf172ae899b59e318b63361509e66 # v0.4.3
+    with:
+      discord-channel-id: ${{ vars.DISCORD_CHANNEL_ID }}
+    secrets:
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
