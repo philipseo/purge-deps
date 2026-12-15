@@ -24,7 +24,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -62,7 +62,7 @@ jobs:
   publish:
     needs: build
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: npm
     permissions:
@@ -82,7 +82,7 @@ jobs:
 
   tag:
     needs: [build, publish]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -107,7 +107,7 @@ jobs:
 
   verify:
     needs: [build, tag]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Download package
@@ -168,7 +168,7 @@ jobs:
 
   announce:
     needs: [build, verify]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -184,3 +184,12 @@ jobs:
           else
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
           fi
+
+      - name: Announce release on Discord
+        uses: philipseo/actions/actions/discord-notify@42e9f9aa26ee330fbec201170e079e618d4e00ed # v0.5.0
+        with:
+          bot-token: ${{ secrets.DISCORD_BOT_TOKEN }}
+          channel-id: ${{ vars.DISCORD_CHANNEL_ID }}
+          content: |
+            ## 📦 ${{ env.PACKAGE }} v${{ needs.build.outputs.version }} released
+            [npm](<https://www.npmjs.com/package/${{ env.PACKAGE }}/v/${{ needs.build.outputs.version }}>) · [Release notes](<${{ github.server_url }}/${{ github.repository }}/releases/tag/v${{ needs.build.outputs.version }}>)
