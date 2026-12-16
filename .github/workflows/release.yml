@@ -108,7 +108,7 @@ jobs:
   verify:
     needs: [build, tag]
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Download package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -123,8 +123,8 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           expected="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 -w0)"
-          # 게시 직후에는 레지스트리 조회에 새 버전이 늦게 보일 수 있다
-          for _ in $(seq 10); do
+          # 게시 뒤 레지스트리가 새 버전을 처리하는 데 몇 분 걸려 조회에 늦게 보인다
+          for _ in $(seq 40); do
             actual=$(npm view "$PACKAGE@$VERSION" dist.integrity 2> /dev/null) && [ -n "$actual" ] && break
             sleep 15
           done
