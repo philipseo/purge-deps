@@ -2,7 +2,7 @@
 
 [한국어](README.md) | [English](README.en.md)
 
-`purge-deps` deletes JavaScript dependency leftovers and frontend build caches in a repo or monorepo. React Native / Expo leftovers are opt-in. Lockfiles are kept unless you pass `--lockfiles`.
+`purge-deps` deletes JavaScript dependency leftovers and frontend build caches in a repo or monorepo. React Native / Expo leftovers are opt-in. Lockfiles are kept by default; pass `--lockfiles` to delete them.
 
 Run `--dry-run` first if you want to see what would be removed.
 
@@ -21,7 +21,7 @@ The npm package ships prebuilt binaries for macOS (arm64/x64), Linux (x64/arm64,
 npx purge-deps [options]
 ```
 
-With no flags, it walks the current directory using the `js` and `frontend` presets. Preset names only match folders, so a `build` script file is left alone. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
+With no flags, it walks the current directory using the `js` and `frontend` presets. Preset names only match folders, so a `build` script file is left alone. A symlink that matches a target is deleted whether it points to a file or a folder; the link is not followed, and only the link itself is removed. Names in the ignore list are skipped. `.gitignore` globs under the search path are skipped unless the basename is also a target. `.git` is never deleted.
 
 Matched paths that a git repository above them tracks are kept and reported: a `dist` folder with a committed file is skipped. Folders that hold a `.git` at any depth (a worktree, a clone inside `node_modules`) are kept too. If git cannot list a repository's tracked files, matched paths in it are kept. Only `--lockfiles` deletes tracked lockfiles; `--dry-run` marks them `(tracked by git)`.
 
