@@ -2,7 +2,7 @@
 
 [한국어](README.md) | [English](README.en.md)
 
-`purge-deps`는 저장소나 모노레포에서 JavaScript 의존성 찌꺼기와 프런트엔드 빌드 캐시를 지웁니다. React Native·Expo 찌꺼기는 켜야 지웁니다. 잠금 파일은 `--lockfiles`를 주지 않으면 남깁니다.
+`purge-deps`는 저장소나 모노레포에서 JavaScript 의존성 찌꺼기와 프런트엔드 빌드 캐시를 지웁니다. React Native·Expo 찌꺼기는 켜야 지웁니다. 잠금 파일은 기본으로 남기고, 지우려면 `--lockfiles`를 줍니다.
 
 무엇이 지워질지 먼저 보려면 `--dry-run`으로 실행합니다.
 
@@ -21,7 +21,7 @@ npm 패키지에는 macOS(arm64/x64), Linux(x64/arm64, Alpine 포함), Windows(x
 npx purge-deps [options]
 ```
 
-옵션 없이 실행하면 현재 디렉터리를 `js`와 `frontend` 프리셋으로 훑습니다. 프리셋 이름은 폴더에만 걸리므로 `build`라는 스크립트 파일은 그대로 둡니다. 무시 목록에 있는 이름은 건너뜁니다. 검색 경로 아래 `.gitignore`의 glob에 걸리는 경로는, 그 이름이 지울 대상이 아니면 건너뜁니다. `.git`은 절대 지우지 않습니다.
+옵션 없이 실행하면 현재 디렉터리를 `js`와 `frontend` 프리셋으로 훑습니다. 프리셋 이름은 폴더에만 걸리므로 `build`라는 스크립트 파일은 그대로 둡니다. 지울 대상에 걸린 심볼릭 링크는 파일을 가리키든 폴더를 가리키든 지웁니다. 이때 링크만 지우고, 링크가 가리키는 대상은 남깁니다. 무시 목록에 있는 이름은 건너뜁니다. 검색 경로 아래 `.gitignore`의 glob에 걸리는 경로는, 그 이름이 지울 대상이 아니면 건너뜁니다. `.git`은 절대 지우지 않습니다.
 
 지울 대상에 걸렸어도 위쪽 git 저장소가 추적하는 경로는 남기고 알려 줍니다. 커밋된 파일이 들어 있는 `dist` 폴더는 건너뜁니다. 어느 깊이에든 `.git`을 품은 폴더(worktree, `node_modules` 안의 clone)도 남깁니다. git이 저장소의 추적 파일 목록을 내주지 못하면 그 저장소 안에서 걸린 경로는 모두 남깁니다. 추적되는 잠금 파일은 `--lockfiles`로만 지우고, `--dry-run`은 그런 파일에 `(tracked by git)`을 붙여 보여 줍니다.
 
@@ -58,11 +58,11 @@ npx purge-deps [options]
 
 `-i`와 `--replace-ignore`는 경로가 아니라 폴더 이름을 받습니다. `vendor`는 되고, `./vendor`와 `vendor/`는 거부합니다.
 
-`-t`와 `-e`는 파일이든 폴더든 이름이 정확히 같을 때만 겁니다. `-e dist`는 모든 `dist` 폴더를 지웁니다. `frontend` 프리셋이 남겨 두는 것(`package.json`이 없는 곳, `android/`·`ios/` 아래)도 지웁니다.
+`-t`와 `-e`는 이름이 정확히 같은 파일과 폴더를 삭제 대상으로 삼습니다. `-e dist`는 모든 `dist` 폴더를 지웁니다. `frontend` 프리셋이 남겨 두는 것(`package.json`이 없는 곳, `android/`·`ios/` 아래)도 지웁니다.
 
 ## 프리셋
 
-| 프리셋     | 기본 | 거는 대상 |
+| 프리셋     | 기본 | 삭제 대상 |
 |------------|------|-----------|
 | `js`       | 예   | `node_modules` |
 | `frontend` | 예   | `.next`, `.nuxt`, `.output`, `.nitro`, `.svelte-kit`, `.vite`, `.turbo`, `.parcel-cache`, `.vercel/output` |
