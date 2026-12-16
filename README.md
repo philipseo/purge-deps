@@ -11,7 +11,7 @@ npm install -g purge-deps
 npx purge-deps --dry-run
 ```
 
-The npm package ships prebuilt binaries for macOS (arm64/x64), Linux (x64/arm64), and Windows (x64).
+The npm package ships prebuilt binaries for macOS (arm64/x64), Linux (x64/arm64, including Alpine), and Windows (x64). Node.js 22 or newer is required from 2.1.0 (2.0.0 accepts Node.js 18).
 
 ## Usage
 
@@ -25,7 +25,7 @@ Matched paths that a git repository above them tracks are kept and reported: a `
 
 ## Upgrading from 1.x
 
-2.0.0 changes what is deleted by default and how the command is called. A project or global install of 1.x keeps `npx purge-deps` on 1.x, so run `npx purge-deps@2` (or update the install) to get these changes, and `npx purge-deps@1` to stay on 1.x. Node.js 22 or newer is required.
+2.0.0 changes what is deleted by default and how the command is called. A project or global install of 1.x keeps `npx purge-deps` on 1.x, so run `npx purge-deps@2` (or update the install) to get these changes, and `npx purge-deps@1` to stay on 1.x.
 
 - Lockfiles are kept. The `js` preset no longer deletes `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock` and `bun.lockb`. Pass `--lockfiles` to delete them as before; it only deletes files, and it is the only way to delete lockfiles that git tracks.
 - Paths that git tracks are kept and reported as `Skipped`, e.g. a committed `dist` folder. Folders that hold a `.git` at any depth are kept too.

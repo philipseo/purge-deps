@@ -1,6 +1,6 @@
 {
   "name": "purge-deps",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Delete JavaScript dependency leftovers and frontend build caches",
   "author": "philipseo <hbnb7894@gmail.com>",
   "license": "MIT",
