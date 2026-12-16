@@ -123,7 +123,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           expected="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 -w0)"
-          # 레지스트리 CDN이 패키지 정보를 5분까지 캐시해 게시 직후엔 새 버전이 늦게 보인다
+          # 게시 뒤 레지스트리가 새 버전을 처리하는 데 몇 분 걸려 조회에 늦게 보인다
           for _ in $(seq 40); do
             actual=$(npm view "$PACKAGE@$VERSION" dist.integrity 2> /dev/null) && [ -n "$actual" ] && break
             sleep 15
